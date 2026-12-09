@@ -29,7 +29,9 @@ let package = Package(
             exclude: ["Resources/Sheafmark.entitlements"],
             resources: [
                 .process("Resources/PrivacyInfo.xcprivacy"),
-                .process("Resources/HelpHowToUse.md")
+                .process("Resources/HelpHowToUse.md"),
+                .process("Resources/PrivacyPolicy.md"),
+                .process("Resources/ThirdPartyNotices.md")
             ]
         ),
         .testTarget(

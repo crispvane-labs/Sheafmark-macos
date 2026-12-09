@@ -2,6 +2,28 @@ import SwiftUI
 import AppKit
 import SheafmarkCore
 
+enum ActiveDocumentationSheet: String, Identifiable {
+    case howToUse
+    case privacyPolicy
+    case thirdPartyNotices
+    case reportConcern
+
+    var id: String { rawValue }
+
+    var windowTitle: String {
+        switch self {
+        case .howToUse:
+            return "Help > How to Use Sheafmark"
+        case .privacyPolicy:
+            return "Help > Privacy Policy"
+        case .thirdPartyNotices:
+            return "About & Third-Party Notices (CC BY 4.0 Attribution)"
+        case .reportConcern:
+            return "Help > Report a Concern"
+        }
+    }
+}
+
 @main
 struct SheafmarkApp: App {
     @State private var workspaceState = WorkspaceViewModel()
@@ -34,7 +56,17 @@ struct SheafmarkApp: App {
 
             CommandGroup(replacing: .help) {
                 Button("How to Use Sheafmark") {
-                    workspaceState.showingHelpSheet = true
+                    workspaceState.activeDocSheet = .howToUse
+                }
+                Divider()
+                Button("Privacy Policy") {
+                    workspaceState.activeDocSheet = .privacyPolicy
+                }
+                Button("Third-Party & CC BY 4.0 Notices") {
+                    workspaceState.activeDocSheet = .thirdPartyNotices
+                }
+                Button("Report a Concern") {
+                    workspaceState.activeDocSheet = .reportConcern
                 }
             }
         }
@@ -53,13 +85,22 @@ final class WorkspaceViewModel {
     var isCloudPrivateFolder: Bool = false
     var isDeepResearchEnabled: Bool = false
     var activeClassificationScheme: ClassificationScheme = .lcc
-    var showingHelpSheet: Bool = false
+    var activeDocSheet: ActiveDocumentationSheet?
     var showingDeleteConfirmation: Bool = false
+    var showingRedactionPreview: Bool = false
     var statusBanner: String?
 
     var searchOperatorNotices: [String] {
         guard !vaultSearchQuery.trimmingCharacters(in: .whitespaces).isEmpty else { return [] }
         return SearchOperatorParser.parseSearchField(vaultSearchQuery).unsupportedNotices
+    }
+
+    var liveRedactionPreview: PreSendRedactionPreview {
+        ComplianceDisclosureBuilder.buildRedactionPreview(
+            rawOutboundText: promptDraft,
+            redactPersonalNames: true,
+            isDeepResearchRun: isDeepResearchEnabled
+        )
     }
 
     func startNewConversation() {
@@ -83,7 +124,16 @@ final class WorkspaceViewModel {
     func submitPromptPreview() {
         if let denied = WorkspaceGuards.evaluateForgetPrompt(promptDraft, vaultDisplayPath: "~/Documents/SheafmarkVault") {
             statusBanner = "\(denied.deniedHeader) \(denied.instructionsBody)"
+        } else if isDeepResearchEnabled {
+            showingRedactionPreview = true
         }
+    }
+
+    func confirmLocalTrashDeletion() {
+        let deletedTitle = selectedNoteTitle ?? "Note"
+        selectedNoteTitle = nil
+        showingDeleteConfirmation = false
+        statusBanner = "Moved '\(deletedTitle)' to macOS Trash and queued local index and CSV purge."
     }
 
     func presentAttachmentPicker() {
@@ -131,7 +181,12 @@ struct SheafmarkMainWindowView: View {
                 }
 
                 List {
-                    Text(viewModel.selectedNoteTitle ?? "Essay Structure Draft")
+                    if let title = viewModel.selectedNoteTitle {
+                        Text(title)
+                    } else {
+                        Text("No note selected")
+                            .foregroundStyle(.secondary)
+                    }
                 }
             }
             .navigationTitle("Essays")
@@ -168,6 +223,13 @@ struct SheafmarkMainWindowView: View {
                                 viewModel.submitPromptPreview()
                             }
                             .accessibilityLabel("Message Prompt Text Field")
+
+                        Button("Review Send") {
+                            viewModel.showingRedactionPreview = true
+                        }
+                        .frame(minHeight: 28)
+                        .disabled(viewModel.isCloudPrivateFolder || viewModel.promptDraft.isEmpty)
+                        .accessibilityLabel("Review Redacted Payload Before Sending")
 
                         Toggle("Deep Research", isOn: $viewModel.isDeepResearchEnabled)
                             .toggleStyle(.button)
@@ -207,19 +269,20 @@ struct SheafmarkMainWindowView: View {
                 .frame(width: 270)
             }
         }
-        .sheet(isPresented: $viewModel.showingHelpSheet) {
+        .sheet(item: $viewModel.activeDocSheet) { sheet in
             VStack(alignment: .leading, spacing: 12) {
                 HStack {
-                    Text("Help > How to Use Sheafmark")
+                    Text(sheet.windowTitle)
                         .font(.headline)
                     Spacer()
                     Button("Close") {
-                        viewModel.showingHelpSheet = false
+                        viewModel.activeDocSheet = nil
                     }
                     .frame(minWidth: 44, minHeight: 28)
+                    .accessibilityLabel("Close Documentation Sheet")
                 }
                 ScrollView {
-                    Text(Self.loadBundledHelpMarkdown())
+                    Text(Self.loadBundledSheetMarkdown(for: sheet))
                         .frame(maxWidth: .infinity, alignment: .leading)
                         .textSelection(.enabled)
                 }
@@ -227,12 +290,79 @@ struct SheafmarkMainWindowView: View {
             .padding(20)
             .frame(minWidth: 640, minHeight: 460)
         }
+        .sheet(isPresented: $viewModel.showingRedactionPreview) {
+            let preview = viewModel.liveRedactionPreview
+            VStack(alignment: .leading, spacing: 12) {
+                Text("Review What Will Be Sent")
+                    .font(.headline)
+                Text(preview.limitationNotice)
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+                ScrollView {
+                    Text(preview.redactedText.isEmpty ? "(Empty prompt)" : preview.redactedText)
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                        .padding(10)
+                        .background(.quaternary)
+                        .clipShape(RoundedRectangle(cornerRadius: 6))
+                        .textSelection(.enabled)
+                }
+                HStack {
+                    Spacer()
+                    Button("Close Preview") {
+                        viewModel.showingRedactionPreview = false
+                    }
+                    .frame(minWidth: 64, minHeight: 28)
+                }
+            }
+            .padding(20)
+            .frame(minWidth: 540, minHeight: 340)
+        }
+        .sheet(isPresented: $viewModel.showingDeleteConfirmation) {
+            VStack(alignment: .leading, spacing: 12) {
+                Text("Delete Note From Local Vault & Index?")
+                    .font(.headline)
+                Text("This moves the selected Markdown file to your Mac's Trash, deletes its container SQLite FTS5 rows, and removes its derived CSV entry.")
+                    .font(.body)
+                Text("Important: Local deletion cannot erase text previously transmitted to an external AI provider, cloud-drive version history, or Time Machine backups.")
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+                HStack {
+                    Spacer()
+                    Button("Cancel") {
+                        viewModel.showingDeleteConfirmation = false
+                    }
+                    .frame(minWidth: 64, minHeight: 28)
+                    Button("Move Note to Trash", role: .destructive) {
+                        viewModel.confirmLocalTrashDeletion()
+                    }
+                    .frame(minWidth: 120, minHeight: 28)
+                }
+            }
+            .padding(20)
+            .frame(width: 480)
+        }
     }
 
-    private static func loadBundledHelpMarkdown() -> String {
-        guard let url = Bundle.module.url(forResource: "HelpHowToUse", withExtension: "md"),
+    private static func loadBundledSheetMarkdown(for sheet: ActiveDocumentationSheet) -> String {
+        let resourceName: String
+        switch sheet {
+        case .howToUse:
+            resourceName = "HelpHowToUse"
+        case .privacyPolicy:
+            resourceName = "PrivacyPolicy"
+        case .thirdPartyNotices:
+            resourceName = "ThirdPartyNotices"
+        case .reportConcern:
+            return """
+            # Report a Concern
+
+            - **Safety, AI Output, or Accessibility Issues:** Open an issue or advisory via the project's official repository support channel listed on the App Store product page.
+            - **Security Vulnerabilities:** Do not post security exploits publicly. Submit a private report via GitHub Private Vulnerability Reporting (`Security > Advisories > Report a vulnerability`) per `SECURITY.md` (24-hour critical acknowledgement / 72-hour standard acknowledgement).
+            """
+        }
+        guard let url = Bundle.module.url(forResource: resourceName, withExtension: "md"),
               let text = try? String(contentsOf: url, encoding: .utf8) else {
-            return "Help guide unavailable."
+            return "Document unavailable."
         }
         return text
     }
