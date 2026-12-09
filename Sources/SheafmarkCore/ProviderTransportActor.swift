@@ -381,4 +381,135 @@ public actor ProviderTransportActor {
         let uniqueSources = sources.filter { seen.insert($0).inserted }
         return (trimmedText, uniqueSources)
     }
+
+    /// Resolves a canonical HTTPS endpoint descriptor for a built-in cloud model ID or user-configured API key profile.
+    public static func resolveEndpointDescriptor(
+        modelID: String,
+        matchingProfile: APIKeyProfileRow?
+    ) -> ProviderEndpointDescriptor? {
+        guard modelID != ModelDropdownPreferences.defaultLocalModelID else { return nil }
+
+        let declaredFree = matchingProfile?.userDeclaredFreeTier ?? false
+
+        if let profile = matchingProfile {
+            switch profile.provider {
+            case .gemini:
+                let url = URL(string: "https://generativelanguage.googleapis.com/v1beta/models/\(modelID):generateContent")!
+                return ProviderEndpointDescriptor(
+                    providerName: "Gemini",
+                    wireFormat: .geminiGenerateContent,
+                    endpointURL: url,
+                    modelID: modelID,
+                    supportsNativeWebGroundingTool: true,
+                    userDeclaredFreeTier: declaredFree
+                )
+            case .anthropic:
+                let url = URL(string: "https://api.anthropic.com/v1/messages")!
+                return ProviderEndpointDescriptor(
+                    providerName: "Anthropic",
+                    wireFormat: .anthropicMessages,
+                    endpointURL: url,
+                    modelID: modelID,
+                    supportsNativeWebGroundingTool: true,
+                    userDeclaredFreeTier: declaredFree
+                )
+            case .openAI:
+                let url = URL(string: "https://api.openai.com/v1/chat/completions")!
+                return ProviderEndpointDescriptor(
+                    providerName: "OpenAI",
+                    wireFormat: .openAICompatibleChatCompletions,
+                    endpointURL: url,
+                    modelID: modelID,
+                    supportsNativeWebGroundingTool: true,
+                    userDeclaredFreeTier: declaredFree
+                )
+            case .xAI:
+                let url = URL(string: "https://api.x.ai/v1/chat/completions")!
+                return ProviderEndpointDescriptor(
+                    providerName: "xAI",
+                    wireFormat: .openAICompatibleChatCompletions,
+                    endpointURL: url,
+                    modelID: modelID,
+                    supportsNativeWebGroundingTool: false,
+                    userDeclaredFreeTier: declaredFree
+                )
+            case .groq:
+                let url = URL(string: "https://api.groq.com/openai/v1/chat/completions")!
+                return ProviderEndpointDescriptor(
+                    providerName: "Groq",
+                    wireFormat: .openAICompatibleChatCompletions,
+                    endpointURL: url,
+                    modelID: modelID,
+                    supportsNativeWebGroundingTool: false,
+                    userDeclaredFreeTier: declaredFree
+                )
+            case .mistral:
+                let url = URL(string: "https://api.mistral.ai/v1/chat/completions")!
+                return ProviderEndpointDescriptor(
+                    providerName: "Mistral",
+                    wireFormat: .openAICompatibleChatCompletions,
+                    endpointURL: url,
+                    modelID: modelID,
+                    supportsNativeWebGroundingTool: false,
+                    userDeclaredFreeTier: declaredFree
+                )
+            case .openRouter:
+                let url = URL(string: "https://openrouter.ai/api/v1/chat/completions")!
+                return ProviderEndpointDescriptor(
+                    providerName: "OpenRouter",
+                    wireFormat: .openAICompatibleChatCompletions,
+                    endpointURL: url,
+                    modelID: modelID,
+                    supportsNativeWebGroundingTool: false,
+                    userDeclaredFreeTier: declaredFree
+                )
+            case .customHTTPSHost(let endpointURLString, _):
+                guard let url = URL(string: endpointURLString) else { return nil }
+                return ProviderEndpointDescriptor(
+                    providerName: "Custom HTTPS Host",
+                    wireFormat: .openAICompatibleChatCompletions,
+                    endpointURL: url,
+                    modelID: modelID,
+                    supportsNativeWebGroundingTool: false,
+                    userDeclaredFreeTier: declaredFree
+                )
+            }
+        }
+
+        let lowered = modelID.lowercased()
+        if lowered.contains("gemini") {
+            let url = URL(string: "https://generativelanguage.googleapis.com/v1beta/models/\(modelID):generateContent")!
+            return ProviderEndpointDescriptor(
+                providerName: "Gemini",
+                wireFormat: .geminiGenerateContent,
+                endpointURL: url,
+                modelID: modelID,
+                supportsNativeWebGroundingTool: true,
+                userDeclaredFreeTier: lowered.contains("free")
+            )
+        }
+        if lowered.contains("claude") {
+            let url = URL(string: "https://api.anthropic.com/v1/messages")!
+            return ProviderEndpointDescriptor(
+                providerName: "Anthropic",
+                wireFormat: .anthropicMessages,
+                endpointURL: url,
+                modelID: modelID,
+                supportsNativeWebGroundingTool: true,
+                userDeclaredFreeTier: false
+            )
+        }
+        if lowered.contains("gpt") {
+            let url = URL(string: "https://api.openai.com/v1/chat/completions")!
+            return ProviderEndpointDescriptor(
+                providerName: "OpenAI",
+                wireFormat: .openAICompatibleChatCompletions,
+                endpointURL: url,
+                modelID: modelID,
+                supportsNativeWebGroundingTool: true,
+                userDeclaredFreeTier: false
+            )
+        }
+        return nil
+    }
 }

@@ -179,4 +179,40 @@ final class SheafmarkM5FormattingAndAutoLearnTests: XCTestCase {
         XCTAssertEqual(state.visibleCount, 3)
         XCTAssertTrue(state.isNotesListVisible && state.isConversationVisible && state.isInspectorVisible)
     }
+
+    func testEndpointResolverAndOfflineCrisisDetectionHelpers() async {
+        // Local on-device model resolves to nil (never opens an external HTTPS socket).
+        XCTAssertNil(
+            ProviderTransportActor.resolveEndpointDescriptor(
+                modelID: ModelDropdownPreferences.defaultLocalModelID,
+                matchingProfile: nil
+            )
+        )
+
+        // Built-in cloud models resolve to their canonical public HTTPS endpoints.
+        let gemini = ProviderTransportActor.resolveEndpointDescriptor(
+            modelID: "gemini-flash-free-tier",
+            matchingProfile: nil
+        )
+        XCTAssertEqual(gemini?.endpointURL.host, "generativelanguage.googleapis.com")
+        XCTAssertEqual(gemini?.wireFormat, .geminiGenerateContent)
+
+        let claude = ProviderTransportActor.resolveEndpointDescriptor(
+            modelID: "claude-sonnet-paid",
+            matchingProfile: nil
+        )
+        XCTAssertEqual(claude?.endpointURL.host, "api.anthropic.com")
+        XCTAssertEqual(claude?.wireFormat, .anthropicMessages)
+
+        // Offline crisis indicator check triggers locally without network I/O.
+        XCTAssertNotNil(EgressGate.detectOfflineCrisisNotice(in: "I feel like I want to die tonight"))
+        XCTAssertNil(EgressGate.detectOfflineCrisisNotice(in: "Summarise my library notes."))
+
+        // EgressGate consent listing and monthly ceiling update work cleanly.
+        let gate = EgressGate(monthlyCeilingAUD: 20.0)
+        await gate.grantConsent(forHost: "api.anthropic.com")
+        await gate.updateMonthlyCeilingAUD(50.0)
+        let hosts = await gate.allConsentedHosts()
+        XCTAssertEqual(hosts, ["api.anthropic.com"])
+    }
 }

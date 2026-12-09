@@ -50,7 +50,8 @@ SHEAFMARK_CODESIGN_IDENTITY="$SHEAFMARK_CODESIGN_IDENTITY" \
 
 echo "==> [2/5] Verifying strict signature and Hardened Runtime on Sheafmark.app..."
 /usr/bin/codesign --verify --deep --strict --verbose=2 "$APP_BUNDLE"
-if ! /usr/bin/codesign -dvv "$APP_BUNDLE" 2>&1 | /usr/bin/grep -q "flags=.*runtime"; then
+CODESIGN_INFO="$(/usr/bin/codesign -dvv "$APP_BUNDLE" 2>&1)"
+if ! print -r -- "$CODESIGN_INFO" | /usr/bin/grep -q "flags=.*runtime"; then
     echo "ERROR: Hardened Runtime flag missing on $APP_BUNDLE" >&2
     exit 1
 fi

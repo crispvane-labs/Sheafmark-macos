@@ -22,7 +22,8 @@ Use this hands-on verification runbook to complete **Sign-Off #6** in `RELEASE_C
 | **Launch Icon & Single Window** | `Sheafmark.app` displays the native slate-indigo sheaf-and-ribbon icon in Dock and Finder; opens a single window (`minWidth: 960`, `minHeight: 640`). | `[ ] Pass` |
 | **No `File > New Window`** | Inspect the `File` menu: `New Conversation` (`⌘N`), `Attach Files or Add Folders…` (`⌘O`), and `Delete Note…` exist; `New Window` is intentionally omitted. | `[ ] Pass` |
 | **Settings Shortcut (`⌘,`)** | Pressing `⌘,` opens the `Settings` sheet cleanly and returns focus to the triggering element on `Esc` / Close. | `[ ] Pass` |
-| **Help Menu & Zero-Key Compliance** | Open `Help > How to Use Sheafmark`, `Help > Privacy Policy`, `Help > Third-Party & CC BY 4.0 Notices` (confirm ABS/Stats NZ `ANZSRC 2020` `CC BY 4.0` + `17 U.S.C. § 105` `LCC` attribution), and `Help > Report a Concern`. Verify `How to Use Sheafmark` contains zero API-key procurement or billing instructions. | `[ ] Pass` |
+| **Help Menu & Zero-Key Compliance** | Open `Help > How to Use Sheafmark`, `Help > Search Operators & Commands Reference`, `Help > Insert Search Operator` submenu, `Help > Privacy Policy`, `Help > Third-Party & CC BY 4.0 Notices` (confirm ABS/Stats NZ `ANZSRC 2020` `CC BY 4.0` + `17 U.S.C. § 105` `LCC` attribution), and `Help > Report a Concern`. Verify every Help sheet renders formatted typography with **zero raw `#`, `**`, `` ` ``, or `---` Markdown markers** and `How to Use Sheafmark` contains zero API-key procurement or billing instructions. | `[ ] Pass` |
+| **Foldable Panes (`⌥⌘1`–`3`, `⌥⌘0`) & Search Focus (`⌘⇧F`)** | Verify the native toolbar toggle buttons and `View` menu fold/expand **Notes & Search (`⌥⌘1`)**, **Conversation (`⌥⌘2`)**, and **Inspector (`⌥⌘3`)** independently, refusing to fold the last remaining open space; verify `⌥⌘0` expands all three spaces and `⌘⇧F` expands/focuses **Vault Search**. | `[ ] Pass` |
 
 ---
 
@@ -33,14 +34,14 @@ Navigate the entire app without touching the trackpad/mouse:
 1. **Pane 1 — Sidebar (`Workspace` & `Projects`):**
    - [ ] `Tab` / Arrow keys move cleanly between `Inbox`, `Custom Instructions`, `AI memories`, and project folders under `Projects/`.
    - [ ] `+ New Project Folder` and `Reveal Vault Folder in Finder` buttons are focusable, show a clear focus ring, and measure `>= 28 pt` in height.
-2. **Pane 2 — Vault Search & Note List:**
-   - [ ] `Tab` reaches `Vault Search Field`; typing `"primary sources" AND intitle:essay` filters notes live; entering an unsupported operator displays an orange inline notice readable by VoiceOver.
-   - [ ] `Deep Research Folder` button is keyboard-activatable and triggers pre-run gates (confirming `Cloud-Private` exclusion and cloud-stub skip).
-3. **Pane 3 — Active Markdown Note & Chat Composer:**
-   - [ ] Note preview / transcript scrolls cleanly via keyboard and supports standard text selection and copy.
-   - [ ] Prompt composer, model selector dropdown, `+` Reference URL input, and `Review Send` / Send controls are reachable in logical top-to-bottom tab order with zero focus traps.
-4. **Pane 4 — Scoped Inspector (`Pinned` / `Project` / `Chat`):**
-   - [ ] Segmented scope picker (`Pinned`, `Project`, `Chat`), `Cloud-Private` toggle, classification scheme selector (`LCC` / `1876 PD` / `ANZSRC 2020`), and instruction editor respond to keyboard input cleanly.
+2. **Pane 2 — Vault Search & Note List (`⌥⌘1`):**
+   - [ ] `⌘⇧F` or `Tab` reaches `Vault Search Field`; typing `has:tag`, `is:untagged` / `-has:tag`, `tag:prefix*`, `(essay OR notes) -draft`, or `"primary sources" AND intitle:essay` filters notes live; `Esc` clears search; unsupported operators display an orange inline notice readable by VoiceOver.
+   - [ ] `Deep Research Folder`, `Refresh Index`, and optional `Export CSV` buttons are keyboard-activatable and trigger pre-run gates (confirming `Cloud-Private` exclusion and cloud-stub skip).
+3. **Pane 3 — Active Markdown Note & Chat Composer (`⌥⌘2`):**
+   - [ ] Note preview / transcript renders formatted Markdown, scrolls cleanly via keyboard, and supports standard text selection and copy.
+   - [ ] Prompt composer, model selector dropdown, `+ File / + Folder`, `Review Send`, `Send` / `Stop`, and `Deep Research` controls are reachable in logical tab order with zero focus traps; sending to a new external host triggers Guideline `5.1.2(i)` per-host consent and upfront paid-model cost confirmation sheets cleanly.
+4. **Pane 4 — Resizable Scoped Inspector (`⌥⌘3` — `Pinned` / `Project` / `Chat`):**
+   - [ ] Vertical `HSplitView` divider drags smoothly; segmented scope picker (`Pinned`, `Project`, `Chat`), `Cloud-Private` toggle, classification scheme selector (`LCC` / `1876 PD` / `ANZSRC 2020`), `References (+ URL)`, and instruction editor show zero horizontal clipping at `960 × 640` and respond cleanly to keyboard input.
 
 ---
 

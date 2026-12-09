@@ -198,6 +198,23 @@ public actor EgressGate {
         consentedHosts.contains(host.lowercased())
     }
 
+    public func allConsentedHosts() -> [String] {
+        consentedHosts.sorted()
+    }
+
+    public func updateMonthlyCeilingAUD(_ newCeilingAUD: Double) {
+        monthlyCeilingAUD = max(0, newCeilingAUD)
+    }
+
+    /// Evaluates offline self-harm/crisis indicators locally before any network request or consent dialog.
+    public static func detectOfflineCrisisNotice(in rawText: String) -> CrisisSupportNotice? {
+        let lowered = rawText.lowercased()
+        if selfHarmIndicators.contains(where: { lowered.contains($0) }) {
+            return .australianDefault
+        }
+        return nil
+    }
+
     /// Evaluates every outbound cloud request before any socket is permitted to open.
     public func prepareCloudEgress(
         destinationHost: String,

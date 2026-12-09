@@ -165,11 +165,13 @@ final class WorkspaceViewModel {
     private var deepResearchActor: DeepResearchActor?
     private let egressGate: EgressGate
     private let catalogClassifier = CatalogClassifierActor()
+    private let providerTransport = ProviderTransportActor()
     private let attachmentCoordinator = AttachmentBookmarkCoordinator()
     private let apiKeyRegistry = APIKeyProfileRegistryActor()
     private let diagnosticsLogger = RedactedDiagnosticsLoggerActor(emitToUnifiedOSLog: false)
     private var folderMonitor: VaultFolderMonitor?
     private var appActivationObserver: NSObjectProtocol?
+    private var activeSendTask: Task<Void, Never>?
     private var isScanningVault: Bool = false
     private var pendingAutoLearnRescan: Bool = false
 
@@ -221,11 +223,15 @@ final class WorkspaceViewModel {
     var monthlyAUDCeiling: Double = 20.0
     var consentedHostsList: [String] = []
 
-    // Sheets & Status Banners
+    // Sheets, Pre-Send Safety Gates & Status Banners
     var activeDocSheet: ActiveDocumentationSheet?
     var showingSettingsSheet: Bool = false
     var showingDeleteConfirmation: Bool = false
     var showingRedactionPreview: Bool = false
+    var pendingCrisisNotice: CrisisSupportNotice?
+    var pendingHostConsentDisclosure: HostConsentDisclosure?
+    var pendingCostConfirmation: UpfrontCostEvaluation?
+    var isSendingTurn: Bool = false
     var citingResearchReportsForPendingDelete: [String] = []
     var statusBanner: String?
 
@@ -548,35 +554,283 @@ final class WorkspaceViewModel {
         }
     }
 
-    func submitPromptPreview() {
-        if let denied = WorkspaceGuards.evaluateForgetPrompt(promptDraft, vaultDisplayPath: "~/Documents/SheafmarkVault") {
-            statusBanner = "\(denied.deniedHeader) \(denied.instructionsBody)"
-            return
+    func cancelActiveSend() {
+        activeSendTask?.cancel()
+        activeSendTask = nil
+        isSendingTurn = false
+        statusBanner = "Stopped active request."
+    }
+
+    func approvePendingHostConsentAndContinue() {
+        guard let disclosure = pendingHostConsentDisclosure else { return }
+        let host = disclosure.destinationHost
+        let gate = egressGate
+        pendingHostConsentDisclosure = nil
+        Task {
+            await gate.grantConsent(forHost: host)
+            self.consentedHostsList = await gate.allConsentedHosts()
+            self.statusBanner = "Granted outbound consent for \(host)."
+            self.submitPromptPreview(userConfirmedCrisis: true, userConfirmedCost: false)
         }
-        if isDeepResearchEnabled {
-            showingRedactionPreview = true
-            return
-        }
-        let vault = vaultActor
-        let relPath = selectedNoteRecord?.relativePath ?? "Inbox/active_conversation.md"
+    }
+
+    func approvePendingCostAndContinue() {
+        pendingCostConfirmation = nil
+        submitPromptPreview(userConfirmedCrisis: true, userConfirmedCost: true)
+    }
+
+    func approvePendingCrisisAndContinue() {
+        pendingCrisisNotice = nil
+        submitPromptPreview(userConfirmedCrisis: true, userConfirmedCost: false)
+    }
+
+    func submitPromptPreview(
+        userConfirmedCrisis: Bool = false,
+        userConfirmedCost: Bool = false
+    ) {
         let prompt = promptDraft.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !prompt.isEmpty else { return }
 
-        Task {
+        if let denied = WorkspaceGuards.evaluateForgetPrompt(prompt, vaultDisplayPath: "~/Documents/SheafmarkVault") {
+            statusBanner = "\(denied.deniedHeader) \(denied.instructionsBody)"
+            return
+        }
+
+        // Offline Crisis Card check runs locally BEFORE any network or consent dialog.
+        if !userConfirmedCrisis, let crisis = EgressGate.detectOfflineCrisisNotice(in: prompt) {
+            pendingCrisisNotice = crisis
+            return
+        }
+
+        if isDeepResearchEnabled && !showingRedactionPreview {
+            showingRedactionPreview = true
+            return
+        }
+
+        let modelID = effectiveActiveModelID
+        let relPath = selectedNoteRecord?.relativePath ?? "Inbox/active_conversation.md"
+        let isLocalOnDevice = (modelID == ModelDropdownPreferences.defaultLocalModelID)
+
+        if !isLocalOnDevice && isCloudPrivateFolder {
+            statusBanner = "Blocked: Cloud-Private folders remain strictly on this Mac and cannot send to external model '\(modelID)'."
+            return
+        }
+
+        activeSendTask?.cancel()
+        isSendingTurn = true
+
+        let vault = vaultActor
+        let index = vaultIndexActor
+        let gate = egressGate
+        let transport = providerTransport
+        let registry = apiKeyRegistry
+        let refURLs = activeReferenceURLs
+        let isCloudPrivate = isCloudPrivateFolder
+        let ceilingAUD = monthlyAUDCeiling
+        let currentScope = inspectorScope
+        let currentInstruction = scopedInstructionText
+        let currentFolder = selectedFolderPath
+        let profilesSnapshot = apiKeyProfiles
+
+        activeSendTask = Task {
+            defer {
+                self.isSendingTurn = false
+                self.activeSendTask = nil
+            }
+
+            // Retrieve top relevant local Vault memory passages for context assembly.
+            var candidatePassages: [CandidateContextPassage] = []
+            if let index {
+                let parsedQuery = SearchOperatorParser.parseSearchField(prompt)
+                if let hits = try? await index.search(
+                    query: parsedQuery,
+                    includeCloudPrivate: isLocalOnDevice,
+                    limit: isLocalOnDevice ? 3 : 6
+                ) {
+                    candidatePassages = hits.map { CandidateContextPassage(hit: $0, isCloudPrivate: false) }
+                }
+            }
+
+            let cascade = CustomInstructionCascade(
+                pinnedFolderNotes: currentScope == .pinned
+                    ? [(filename: "pinned_instruction.md", note: ParsedVaultNote(frontmatter: NoteFrontmatter(pinned: true), body: currentInstruction))]
+                    : [],
+                projectChainParentToChild: currentScope == .project
+                    ? [(folderPath: currentFolder, projectNote: ParsedVaultNote(frontmatter: NoteFrontmatter(cloudPrivate: isCloudPrivate), body: currentInstruction))]
+                    : [],
+                conversationInstructions: currentScope == .chat ? currentInstruction : "",
+                conversationIsCloudPrivate: isCloudPrivate
+            )
+
+            // 1. Local On-Device Path (`apple-foundation-on-device`, zero network, TN3193 compact budget).
+            if isLocalOnDevice {
+                do {
+                    let envelope = try ContextAssembler.assemble(
+                        mode: .onDeviceTN3193,
+                        cascade: cascade,
+                        retrievedPassages: candidatePassages,
+                        userPrompt: prompt
+                    )
+                    let pending = try await vault.beginTurnWrite(
+                        relativePath: relPath,
+                        existingExpectedRevision: nil,
+                        userPrompt: prompt
+                    )
+                    self.activeNoteBodyPreview = pending.body
+                    self.promptDraft = ""
+
+                    let memorySummary = candidatePassages.isEmpty
+                        ? "No matching local vault passages retrieved for this prompt."
+                        : "Referenced \(candidatePassages.count) local vault memory passage(s): " + candidatePassages.map(\.hit.title).joined(separator: ", ") + "."
+                    let reply = """
+                    On-device local reply (\(modelID), TN3193 budget: \(envelope.estimatedInputTokens)/\(TN3193TokenBudget.compactSafeBudget) tokens, zero network requests).
+
+                    \(memorySummary)
+
+                    Prompt saved cleanly to `\(relPath)`. To query an external cloud model, select it in the Model menu and add a Keychain API key in Settings.
+                    """
+                    let completed = try await vault.completeTurnWrite(
+                        relativePath: relPath,
+                        expectedRevision: pending.frontmatter.revision,
+                        assistantReply: reply,
+                        modelID: modelID
+                    )
+                    self.activeNoteBodyPreview = completed.body
+                    self.statusBanner = envelope.didTruncateInstructions
+                        ? "Saved local on-device turn (custom instructions truncated to fit TN3193 4,096-token budget)."
+                        : "Completed local on-device turn (\(modelID), zero network)."
+                    self.scanVaultOnLifecycleEvent(reason: "turn_saved")
+                } catch {
+                    self.statusBanner = "Unable to complete local on-device turn: \(error)"
+                }
+                return
+            }
+
+            // 2. External Cloud HTTPS Path (Strictly gated via EgressGate, Guideline 5.1.2(i) Consent & Cost Guard).
+            let matchingProfile = Self.findMatchingAPIKeyProfile(forModelID: modelID, profiles: profilesSnapshot)
+            guard let endpoint = ProviderTransportActor.resolveEndpointDescriptor(
+                modelID: modelID,
+                matchingProfile: matchingProfile
+            ), let destinationHost = endpoint.endpointURL.host?.lowercased() else {
+                self.statusBanner = "No HTTPS endpoint configured for '\(modelID)'. Add a provider in Settings > API Keys (+)."
+                return
+            }
+
             do {
-                let pending = try await vault.beginTurnWrite(
-                    relativePath: relPath,
-                    existingExpectedRevision: nil,
+                let envelope = try ContextAssembler.assemble(
+                    mode: .cloudCacheStable(),
+                    cascade: cascade,
+                    retrievedPassages: candidatePassages,
                     userPrompt: prompt
                 )
-                self.activeNoteBodyPreview = pending.body
+
+                // Check Guideline 5.1.2(i) Per-Host Consent BEFORE opening any socket.
+                let hasConsent = await gate.hasConsent(forHost: destinationHost)
+                if !hasConsent {
+                    self.pendingHostConsentDisclosure = ComplianceDisclosureBuilder.buildHostConsentDisclosure(
+                        destinationHost: destinationHost,
+                        isFreeTierEndpoint: endpoint.userDeclaredFreeTier,
+                        includesWebGroundingQuery: self.isWebGroundingEnabledViaURL
+                    )
+                    return
+                }
+
+                // Check Upfront Paid-Model Cost Confirmation (dated catalog overrides mistaken Free badge).
+                let costEval = try ModelPriceCatalog.baseline2026Dec09.evaluateUpfrontSendCost(
+                    modelID: modelID,
+                    userDeclaredFreeTier: endpoint.userDeclaredFreeTier,
+                    estimatedInputTokens: envelope.estimatedInputTokens,
+                    reservedOutputTokens: envelope.reservedOutputTokens,
+                    expectedWebSearches: self.isWebGroundingEnabledViaURL ? 1 : 0,
+                    isDeepResearchRun: self.isDeepResearchEnabled,
+                    userConfiguredUSDtoAUDRate: 1.55
+                )
+                if costEval.effectiveIsPaid && !userConfirmedCost {
+                    self.pendingCostConfirmation = costEval
+                    return
+                }
+
+                guard let profile = matchingProfile else {
+                    self.statusBanner = "No local Keychain API key configured for '\(endpoint.providerName)'. Open Settings > API Keys (+) to add one (zero preset keys bundled)."
+                    return
+                }
+
+                let (_, secretKey) = try await registry.resolveExplicitSingleSecret(forProfileID: profile.id)
+                await gate.updateMonthlyCeilingAUD(ceilingAUD)
+
+                let report = try await transport.executeSingleTurn(
+                    endpoint: endpoint,
+                    apiKey: secretKey,
+                    noteRelativePath: relPath,
+                    existingExpectedRevision: nil,
+                    rawUserPromptForVault: prompt,
+                    assembledEnvelope: envelope,
+                    activeReferenceURLInputs: refURLs,
+                    isCloudPrivateFolder: isCloudPrivate,
+                    userConfirmedCrisisProceed: userConfirmedCrisis,
+                    vault: vault,
+                    egressGate: gate
+                )
+                self.activeNoteBodyPreview = report.updatedNote.body
                 self.promptDraft = ""
-                self.statusBanner = "Saved turn atomically (model: \(self.effectiveActiveModelID))."
+                self.consentedHostsList = await gate.allConsentedHosts()
+                let costNote = report.estimatedCostAUD > 0
+                    ? String(format: " (est. AUD %.4f)", report.estimatedCostAUD)
+                    : " (Free tier)"
+                self.statusBanner = "Completed turn via \(endpoint.providerName) (\(modelID))\(costNote)."
                 self.scanVaultOnLifecycleEvent(reason: "turn_saved")
+            } catch let transportErr as ProviderTransportError {
+                switch transportErr {
+                case .freeModelHardStopped(let code, _):
+                    self.statusBanner = "Paused: Free model returned HTTP \(code) — stopped immediately without calling any paid model."
+                case .egressRejected(let egressErr):
+                    switch egressErr {
+                    case .monthlySpendingCeilingExceeded(let projected, let ceiling):
+                        self.statusBanner = String(format: "Blocked: Projected spend (AUD %.2f) exceeds your monthly ceiling (AUD %.2f).", projected, ceiling)
+                    case .cloudPrivateFolderBlocked:
+                        self.statusBanner = "Blocked: Cloud-Private folders never enter EgressGate."
+                    case .hostConsentRequired(let host):
+                        self.pendingHostConsentDisclosure = ComplianceDisclosureBuilder.buildHostConsentDisclosure(
+                            destinationHost: host,
+                            isFreeTierEndpoint: endpoint.userDeclaredFreeTier,
+                            includesWebGroundingQuery: self.isWebGroundingEnabledViaURL
+                        )
+                    case .crisisConfirmationRequired(let notice):
+                        self.pendingCrisisNotice = notice
+                    default:
+                        self.statusBanner = "EgressGate blocked request: \(egressErr)"
+                    }
+                case .modelCannotSearchWeb(let mid):
+                    self.statusBanner = "Web search is not supported by '\(mid)'. Remove the search engine URL in References or choose a web-capable model."
+                case .upstreamHTTPFailure(let code):
+                    self.statusBanner = "Provider returned HTTP \(code). Your prompt was preserved locally."
+                default:
+                    self.statusBanner = "Provider dispatch paused: \(transportErr)"
+                }
             } catch {
-                self.statusBanner = "Unable to persist turn atomically to Vault."
+                self.statusBanner = "Could not complete turn: \(error)"
             }
         }
+    }
+
+    private static func findMatchingAPIKeyProfile(
+        forModelID modelID: String,
+        profiles: [APIKeyProfileRow]
+    ) -> APIKeyProfileRow? {
+        if let exact = profiles.first(where: { $0.verifiedModelIDs.contains(modelID) }) {
+            return exact
+        }
+        let lower = modelID.lowercased()
+        if lower.contains("gemini") {
+            return profiles.first { $0.provider == .gemini }
+        }
+        if lower.contains("claude") {
+            return profiles.first { $0.provider == .anthropic }
+        }
+        if lower.contains("gpt") {
+            return profiles.first { $0.provider == .openAI }
+        }
+        return profiles.first
     }
 
     func presentAttachmentPicker() {
@@ -906,9 +1160,13 @@ struct SheafmarkMainWindowView: View {
                         }
 
                         ScrollView {
-                            Text(viewModel.activeNoteBodyPreview.isEmpty ? "Select a note or type a message below to begin." : viewModel.activeNoteBodyPreview)
-                                .frame(maxWidth: .infinity, alignment: .leading)
-                                .textSelection(.enabled)
+                            if viewModel.activeNoteBodyPreview.isEmpty {
+                                Text("Select a note or type a message below to begin.")
+                                    .foregroundStyle(.secondary)
+                                    .frame(maxWidth: .infinity, alignment: .leading)
+                            } else {
+                                FormattedMarkdownDocumentView(markdown: viewModel.activeNoteBodyPreview)
+                            }
                         }
 
                         // Pure Text Composer Only (Zero Microphone / Voice UI per Canonical v3.1; >= 28 pt WCAG 2.2 AA controls).
@@ -930,8 +1188,23 @@ struct SheafmarkMainWindowView: View {
                                 viewModel.showingRedactionPreview = true
                             }
                             .frame(minHeight: 28)
-                            .disabled(viewModel.isCloudPrivateFolder || viewModel.promptDraft.isEmpty)
+                            .disabled(viewModel.isCloudPrivateFolder || viewModel.promptDraft.isEmpty || viewModel.isSendingTurn)
                             .accessibilityLabel("Review Redacted Payload Before Sending")
+
+                            if viewModel.isSendingTurn {
+                                Button("Stop") {
+                                    viewModel.cancelActiveSend()
+                                }
+                                .frame(minHeight: 28)
+                                .accessibilityLabel("Stop Active AI Request")
+                            } else {
+                                Button("Send") {
+                                    viewModel.submitPromptPreview()
+                                }
+                                .frame(minHeight: 28)
+                                .disabled(viewModel.promptDraft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+                                .accessibilityLabel("Send Message Prompt")
+                            }
 
                             Toggle("Deep Research", isOn: $viewModel.isDeepResearchEnabled)
                                 .toggleStyle(.button)
@@ -1140,10 +1413,124 @@ struct SheafmarkMainWindowView: View {
                         viewModel.showingRedactionPreview = false
                     }
                     .frame(minWidth: 64, minHeight: 28)
+
+                    Button(viewModel.isDeepResearchEnabled ? "Run Deep Research" : "Approve & Send") {
+                        viewModel.showingRedactionPreview = false
+                        if viewModel.isDeepResearchEnabled {
+                            viewModel.runDeepResearchOnSelectedFolder()
+                        } else {
+                            viewModel.submitPromptPreview()
+                        }
+                    }
+                    .frame(minWidth: 110, minHeight: 28)
+                    .disabled(viewModel.promptDraft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty && !viewModel.isDeepResearchEnabled)
                 }
             }
             .padding(20)
             .frame(minWidth: 540, minHeight: 340)
+        }
+        .sheet(isPresented: Binding(
+            get: { viewModel.pendingCrisisNotice != nil },
+            set: { if !$0 { viewModel.pendingCrisisNotice = nil } }
+        )) {
+            if let notice = viewModel.pendingCrisisNotice {
+                VStack(alignment: .leading, spacing: 12) {
+                    Text(notice.headline)
+                        .font(.title3.weight(.bold))
+                    Text(notice.emergencyLine)
+                        .font(.headline)
+                    Text(notice.crisisLifeline)
+                        .font(.headline)
+                    Text(notice.limitationNote)
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                    HStack {
+                        Spacer()
+                        Button("Cancel") {
+                            viewModel.pendingCrisisNotice = nil
+                        }
+                        .frame(minWidth: 64, minHeight: 28)
+                        Button("Continue Sending") {
+                            viewModel.approvePendingCrisisAndContinue()
+                        }
+                        .frame(minWidth: 120, minHeight: 28)
+                    }
+                }
+                .padding(20)
+                .frame(width: 480)
+            }
+        }
+        .sheet(isPresented: Binding(
+            get: { viewModel.pendingHostConsentDisclosure != nil },
+            set: { if !$0 { viewModel.pendingHostConsentDisclosure = nil } }
+        )) {
+            if let disclosure = viewModel.pendingHostConsentDisclosure {
+                VStack(alignment: .leading, spacing: 12) {
+                    Text("Authorise External AI Host (\(disclosure.destinationHost))?")
+                        .font(.headline)
+                    Text("Sheafmark will transmit only the following redacted payload categories directly from your Mac to \(disclosure.destinationHost):")
+                        .font(.subheadline)
+                    ForEach(disclosure.payloadCategories, id: \.self) { category in
+                        Text("• \(category)")
+                            .font(.body)
+                    }
+                    if let freeWarning = disclosure.freeTierTrainingWarning {
+                        Text(freeWarning)
+                            .font(.caption)
+                            .foregroundStyle(.orange)
+                    }
+                    Text(disclosure.professionalPrivilegeWarning)
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                    Text(disclosure.revocationNotice)
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                    HStack {
+                        Spacer()
+                        Button("Cancel") {
+                            viewModel.pendingHostConsentDisclosure = nil
+                        }
+                        .frame(minWidth: 64, minHeight: 28)
+                        Button("Grant Consent & Continue") {
+                            viewModel.approvePendingHostConsentAndContinue()
+                        }
+                        .frame(minWidth: 150, minHeight: 28)
+                    }
+                }
+                .padding(20)
+                .frame(width: 540)
+            }
+        }
+        .sheet(isPresented: Binding(
+            get: { viewModel.pendingCostConfirmation != nil },
+            set: { if !$0 { viewModel.pendingCostConfirmation = nil } }
+        )) {
+            if let eval = viewModel.pendingCostConfirmation {
+                VStack(alignment: .leading, spacing: 12) {
+                    Text("Confirm Paid Model Estimate (\(eval.modelID))")
+                        .font(.headline)
+                    Text(String(format: "Estimated cost: USD %.4f (approx. AUD %.4f) • Monthly ceiling: AUD %.0f", eval.estimatedCostUSD, eval.estimatedCostAUD ?? (eval.estimatedCostUSD * 1.55), viewModel.monthlyAUDCeiling))
+                        .font(.body)
+                    if eval.overrodeMistakenUserFreeToggle {
+                        Text("Notice: This model is priced as Paid in the \(eval.catalogDateISO) catalog, overriding a Free Tier toggle for billing safety.")
+                            .font(.caption)
+                            .foregroundStyle(.orange)
+                    }
+                    HStack {
+                        Spacer()
+                        Button("Cancel") {
+                            viewModel.pendingCostConfirmation = nil
+                        }
+                        .frame(minWidth: 64, minHeight: 28)
+                        Button("Approve Cost & Send") {
+                            viewModel.approvePendingCostAndContinue()
+                        }
+                        .frame(minWidth: 140, minHeight: 28)
+                    }
+                }
+                .padding(20)
+                .frame(width: 480)
+            }
         }
         .sheet(isPresented: $viewModel.showingDeleteConfirmation) {
             VStack(alignment: .leading, spacing: 12) {
@@ -1385,6 +1772,25 @@ struct SheafmarkSettingsSheetView: View {
                         in: 5...500,
                         step: 5
                     )
+
+                    Section("Outbound Host Permissions (Guideline 5.1.2(i))") {
+                        if viewModel.consentedHostsList.isEmpty {
+                            Text("No external AI hosts authorised yet (100% local).")
+                                .font(.caption)
+                                .foregroundStyle(.secondary)
+                        } else {
+                            ForEach(viewModel.consentedHostsList, id: \.self) { host in
+                                HStack {
+                                    Text(host)
+                                    Spacer()
+                                    Button("Withdraw Consent") {
+                                        viewModel.revokeHostConsent(host)
+                                    }
+                                    .frame(minHeight: 24)
+                                }
+                            }
+                        }
+                    }
 
                     Section("Privacy & Diagnostics") {
                         Button("Wipe Transient Diagnostics Buffer") {
