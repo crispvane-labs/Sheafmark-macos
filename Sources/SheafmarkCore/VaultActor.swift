@@ -9,6 +9,7 @@ public struct NoteFrontmatter: Sendable, Equatable {
     public var pinned: Bool
     public var cloudPrivate: Bool
     public var pendingResponse: Bool
+    public var aiGeneratedContent: Bool
     public var hasReadablePinHeader: Bool
 
     public init(
@@ -20,6 +21,7 @@ public struct NoteFrontmatter: Sendable, Equatable {
         pinned: Bool = false,
         cloudPrivate: Bool = false,
         pendingResponse: Bool = false,
+        aiGeneratedContent: Bool = false,
         hasReadablePinHeader: Bool = true
     ) {
         self.schema = schema
@@ -30,6 +32,7 @@ public struct NoteFrontmatter: Sendable, Equatable {
         self.pinned = pinned
         self.cloudPrivate = cloudPrivate
         self.pendingResponse = pendingResponse
+        self.aiGeneratedContent = aiGeneratedContent
         self.hasReadablePinHeader = hasReadablePinHeader
     }
 
@@ -44,6 +47,7 @@ public struct NoteFrontmatter: Sendable, Equatable {
         pinned: \(pinned ? "true" : "false")
         cloud_private: \(cloudPrivate ? "true" : "false")
         pending_response: \(pendingResponse ? "true" : "false")
+        ai_generated: \(aiGeneratedContent ? "true" : "false")
         ---
         """
     }
@@ -120,6 +124,7 @@ public struct ParsedVaultNote: Sendable, Equatable {
 
         let cloudPrivate = (dict["cloud_private"] == "true")
         let pendingResponse = (dict["pending_response"] == "true")
+        let aiGenerated = (dict["ai_generated"] == "true")
 
         let fm = NoteFrontmatter(
             schema: schema,
@@ -130,6 +135,7 @@ public struct ParsedVaultNote: Sendable, Equatable {
             pinned: pinnedVal,
             cloudPrivate: cloudPrivate,
             pendingResponse: pendingResponse,
+            aiGeneratedContent: aiGenerated,
             hasReadablePinHeader: pinReadable
         )
         return ParsedVaultNote(frontmatter: fm, body: bodyPart)
@@ -202,6 +208,7 @@ public actor VaultActor {
         note.frontmatter.updatedUTC = ts
         note.frontmatter.revision = FilenameSanitizer.generateULID(date: now)
         note.frontmatter.pendingResponse = false
+        note.frontmatter.aiGeneratedContent = true
 
         var turnText = "\n## [\(ts)] Assistant (\(modelID))\n\(assistantReply)\n"
         if !sourcesFooter.isEmpty {
