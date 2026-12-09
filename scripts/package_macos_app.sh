@@ -12,6 +12,7 @@ MACOS_DIR="$CONTENTS_DIR/MacOS"
 RESOURCES_DIR="$CONTENTS_DIR/Resources"
 ENTITLEMENTS_PLIST="$REPO_ROOT/Sources/SheafmarkApp/Resources/Sheafmark.entitlements"
 PRIVACY_MANIFEST="$REPO_ROOT/Sources/SheafmarkApp/Resources/PrivacyInfo.xcprivacy"
+APP_ICON_ICNS="$REPO_ROOT/Sources/SheafmarkApp/Resources/AppIcon.icns"
 
 echo "[1/5] Compiling SheafmarkApp release binary out-of-tree..."
 swift build -c release --disable-sandbox \
@@ -37,6 +38,9 @@ if [ -d "$RESOURCE_BUNDLE" ]; then
   cp -pR "$RESOURCE_BUNDLE" "$RESOURCES_DIR/Sheafmark_SheafmarkApp.bundle"
 fi
 cp -p "$PRIVACY_MANIFEST" "$RESOURCES_DIR/PrivacyInfo.xcprivacy"
+if [ -f "$APP_ICON_ICNS" ]; then
+  cp -p "$APP_ICON_ICNS" "$RESOURCES_DIR/AppIcon.icns"
+fi
 
 cat > "$CONTENTS_DIR/Info.plist" <<'PLIST'
 <?xml version="1.0" encoding="UTF-8"?>
@@ -49,6 +53,8 @@ cat > "$CONTENTS_DIR/Info.plist" <<'PLIST'
     <string>Sheafmark</string>
     <key>CFBundleExecutable</key>
     <string>SheafmarkApp</string>
+    <key>CFBundleIconFile</key>
+    <string>AppIcon</string>
     <key>CFBundleIdentifier</key>
     <string>au.com.sheafmark.macos</string>
     <key>CFBundleInfoDictionaryVersion</key>

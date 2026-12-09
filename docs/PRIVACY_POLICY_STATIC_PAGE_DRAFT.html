@@ -1,0 +1,92 @@
+<!--
+  Sheafmark — Hosted Static Privacy Policy Page Draft (Local Preview Only — Not Published)
+  Target Deployment: Static Page (/p/sheafmark-privacy-policy.html) — never a blog feed post.
+  Pre-Publish Checklist: Complete RELEASE_CHECKLIST.md Sign-Off #1 (Australian Privacy Act
+  incl. 10 Dec 2026 APP 1.7–1.9 ADM & GDPR legal review) and replace the bracketed support
+  placeholders in Section 8 prior to publishing.
+-->
+<article class="sheafmark-privacy-policy" style="font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif; color: #1f2937; max-width: 780px; margin: 0 auto; padding: 8px 4px;">
+
+  <h1 style="font-size: clamp(24px, 1.35rem + 1.2vw, 34px); line-height: 1.28; font-weight: 700; color: #0f172a; margin: 0 0 12px 0;">
+    Privacy Policy — Sheafmark for macOS
+  </h1>
+
+  <p style="font-size: clamp(13.5px, 0.8rem + 0.15vw, 15px); line-height: 1.5; color: #475569; margin: 0 0 24px 0;">
+    Effective Date: 10 December 2026 &middot; Application: Sheafmark (au.com.sheafmark.macos) &middot; Publisher: Sheafmark Contributors
+  </p>
+
+  <h2 style="font-size: clamp(19px, 1.05rem + 0.45vw, 22px); line-height: 1.38; font-weight: 700; color: #0f172a; margin: 28px 0 10px 0;">
+    1. Zero-Server Local-First Architecture
+  </h2>
+  <p style="font-size: clamp(16px, 0.95rem + 0.35vw, 18.5px); line-height: 1.75; font-weight: 400; color: #1f2937; margin: 0 0 16px 0;">
+    Sheafmark operates locally on your Mac. The publisher operates no backend server and does not collect, store, sell, rent, or receive your personal data, Markdown notes, chat prompts, search index data, API keys, usage analytics, advertising identifiers, or third-party crash telemetry.
+  </p>
+  <p style="font-size: clamp(16px, 0.95rem + 0.35vw, 18.5px); line-height: 1.75; font-weight: 400; color: #1f2937; margin: 0 0 16px 0;">
+    In Apple's App Privacy manifest (PrivacyInfo.xcprivacy), Sheafmark declares NSPrivacyTracking as false, NSPrivacyTrackingDomains as empty, and NSPrivacyCollectedDataTypes as empty. Required-reason macOS API declarations are strictly limited to local file timestamps (C617.1) and local app preferences (CA92.1).
+  </p>
+
+  <h2 style="font-size: clamp(19px, 1.05rem + 0.45vw, 22px); line-height: 1.38; font-weight: 700; color: #0f172a; margin: 28px 0 10px 0;">
+    2. Data Stored Locally on Your Mac
+  </h2>
+  <ul style="font-size: clamp(16px, 0.95rem + 0.35vw, 18.5px); line-height: 1.75; font-weight: 400; color: #1f2937; margin: 0 0 16px 0; padding-left: 22px;">
+    <li style="margin-bottom: 10px;">Plain Markdown Vault: Your notes, project folders, research syntheses, and derived CSV catalogue remain plain text files inside the local folder you select via macOS file permissions. Protection at rest relies on macOS FileVault and your chosen storage provider.</li>
+    <li style="margin-bottom: 10px;">App Sandbox Container Index: A disposable local SQLite search index and crash-safe research checkpoints are stored inside Sheafmark's macOS App Sandbox container and can be deleted or rebuilt at any time.</li>
+    <li style="margin-bottom: 10px;">macOS Keychain: Any third-party API keys you optionally enter are stored exclusively in your Mac's local Keychain (kSecAttrAccessibleWhenUnlockedThisDeviceOnly) and are never written to your Markdown vault or synced by Sheafmark.</li>
+    <li style="margin-bottom: 10px;">Transient Diagnostics: Diagnostic events are scrubbed of credentials, personal identifiers, and local file paths, held in a bounded in-memory ring buffer, and can be wiped at any time in Settings.</li>
+  </ul>
+
+  <h2 style="font-size: clamp(19px, 1.05rem + 0.45vw, 22px); line-height: 1.38; font-weight: 700; color: #0f172a; margin: 28px 0 10px 0;">
+    3. User-Authorised Third-Party AI Requests, Consent &amp; Redaction
+  </h2>
+  <p style="font-size: clamp(16px, 0.95rem + 0.35vw, 18.5px); line-height: 1.75; font-weight: 400; color: #1f2937; margin: 0 0 16px 0;">
+    Nothing leaves your Mac unless you explicitly choose an external AI endpoint and grant per-host outbound permission in Sheafmark. You can withdraw permission for any host at any time in Settings, and you can mark any project folder as Cloud-Private so its notes are permanently blocked from all external requests.
+  </p>
+  <p style="font-size: clamp(16px, 0.95rem + 0.35vw, 18.5px); line-height: 1.75; font-weight: 400; color: #1f2937; margin: 0 0 16px 0;">
+    Before any prompt is sent to an external AI host, Sheafmark applies local pattern and named-entity redaction for common personal, medical, and financial identifiers and displays a pre-send Review Send preview. Local redaction is best-effort and cannot guarantee complete de-identification or inspect image contents.
+  </p>
+  <p style="font-size: clamp(16px, 0.95rem + 0.35vw, 18.5px); line-height: 1.75; font-weight: 400; color: #1f2937; margin: 0 0 16px 0;">
+    When you authorise an external AI provider, your request travels directly from your Mac to that provider's endpoint over HTTPS with ephemeral zero-cookie sessions. Handling of those prompts is governed by your direct agreement and privacy terms with that chosen provider.
+  </p>
+
+  <h2 style="font-size: clamp(19px, 1.05rem + 0.45vw, 22px); line-height: 1.38; font-weight: 700; color: #0f172a; margin: 28px 0 10px 0;">
+    4. Deleting Notes &amp; Scope of Local Deletion
+  </h2>
+  <p style="font-size: clamp(16px, 0.95rem + 0.35vw, 18.5px); line-height: 1.75; font-weight: 400; color: #1f2937; margin: 0 0 16px 0;">
+    Using File &gt; Delete Note moves the selected Markdown file to the macOS Trash, purges its local SQLite search index rows, and flags any local Deep Research reports that cited the note. Local deletion cannot erase data previously transmitted to a third-party AI provider, cloud-drive version history, or Time Machine backups.
+  </p>
+
+  <h2 style="font-size: clamp(19px, 1.05rem + 0.45vw, 22px); line-height: 1.38; font-weight: 700; color: #0f172a; margin: 28px 0 10px 0;">
+    5. Automated Decision-Making (APP 1.7–1.9) &amp; AI Transparency
+  </h2>
+  <p style="font-size: clamp(16px, 0.95rem + 0.35vw, 18.5px); line-height: 1.75; font-weight: 400; color: #1f2937; margin: 0 0 16px 0;">
+    In accordance with the Australian Privacy Act 1988 (including Australian Privacy Principles 1.7 to 1.9 effective 10 December 2026) and the EU AI Act (Article 50), Sheafmark collects no personal information on developer servers and performs no server-side automated decision-making that could reasonably be expected to significantly affect individual rights or interests.
+  </p>
+  <p style="font-size: clamp(16px, 0.95rem + 0.35vw, 18.5px); line-height: 1.75; font-weight: 400; color: #1f2937; margin: 0 0 16px 0;">
+    Within the app, AI-generated replies are explicitly labelled in the interface and recorded with ai_generated metadata in Markdown frontmatter. Sheafmark is a general writing and research workspace and does not provide medical, legal, or financial advice.
+  </p>
+
+  <h2 style="font-size: clamp(19px, 1.05rem + 0.45vw, 22px); line-height: 1.38; font-weight: 700; color: #0f172a; margin: 28px 0 10px 0;">
+    6. Children's Privacy &amp; Operating System Age Signals
+  </h2>
+  <p style="font-size: clamp(16px, 0.95rem + 0.35vw, 18.5px); line-height: 1.75; font-weight: 400; color: #1f2937; margin: 0 0 16px 0;">
+    Sheafmark does not ask for, collect, or store dates of birth, identity documents, or children's personal information. Where supported by macOS, Sheafmark evaluates operating-system declared age-bracket signals strictly on-device without transmitting age data to external servers.
+  </p>
+
+  <h2 style="font-size: clamp(19px, 1.05rem + 0.45vw, 22px); line-height: 1.38; font-weight: 700; color: #0f172a; margin: 28px 0 10px 0;">
+    7. Statutory Consumer Guarantees &amp; International Rights
+  </h2>
+  <p style="font-size: clamp(16px, 0.95rem + 0.35vw, 18.5px); line-height: 1.75; font-weight: 400; color: #1f2937; margin: 0 0 16px 0;">
+    Nothing in this Privacy Policy excludes, restricts, or modifies any non-excludable consumer guarantee or statutory right under the Australian Consumer Law, GDPR, UK GDPR, or other applicable privacy and consumer protection legislation. Because all note data remains solely on your device under your direct file-system control, you can access, export (plain Markdown and RFC 4180 CSV), or delete your data locally at any time.
+  </p>
+
+  <h2 style="font-size: clamp(19px, 1.05rem + 0.45vw, 22px); line-height: 1.38; font-weight: 700; color: #0f172a; margin: 28px 0 10px 0;">
+    8. Contact, Security Reporting &amp; Policy Updates
+  </h2>
+  <p style="font-size: clamp(16px, 0.95rem + 0.35vw, 18.5px); line-height: 1.75; font-weight: 400; color: #1f2937; margin: 0 0 16px 0;">
+    For privacy questions or concerns, open Help &gt; Report a Concern inside Sheafmark or contact the official support channel listed on the Mac App Store product page ([PUBLISHER_SUPPORT_URL] / [PUBLISHER_CONTACT_CHANNEL]). Security vulnerabilities are handled under our 24-hour early-warning and 72-hour disclosure schedule documented in SECURITY.md.
+  </p>
+  <p style="font-size: clamp(16px, 0.95rem + 0.35vw, 18.5px); line-height: 1.75; font-weight: 400; color: #1f2937; margin: 0 0 16px 0;">
+    Material updates to this Privacy Policy will be published on this static page and reflected inside the app with an updated Effective Date.
+  </p>
+
+</article>

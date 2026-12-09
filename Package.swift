@@ -26,7 +26,10 @@ let package = Package(
             name: "SheafmarkApp",
             dependencies: ["SheafmarkCore"],
             path: "Sources/SheafmarkApp",
-            exclude: ["Resources/Sheafmark.entitlements"],
+            exclude: [
+                "Resources/Sheafmark.entitlements",
+                "Resources/AppIcon.icns"
+            ],
             resources: [
                 .process("Resources/PrivacyInfo.xcprivacy"),
                 .process("Resources/HelpHowToUse.md"),
