@@ -20,7 +20,7 @@ Use this hands-on verification runbook to complete **Sign-Off #6** in `RELEASE_C
 | Check | Expected Behaviour | Result |
 | :--- | :--- | :--- |
 | **Launch Icon & Single Window** | `Sheafmark.app` displays the native slate-indigo sheaf-and-ribbon icon in Dock and Finder; opens a single window (`minWidth: 960`, `minHeight: 640`). | `[ ] Pass` |
-| **No `File > New Window`** | Inspect the `File` menu: `New Conversation` (`⌘N`), `Attach Files or Add Folders…` (`⌘O`), `Import External AI History…`, and `Delete Note…` exist; `New Window` is intentionally omitted. | `[ ] Pass` |
+| **No `File > New Window`** | Inspect the `File` menu: `New Conversation` (`⌘N`), `Attach Files or Add Folders…` (`⌘O`), and `Delete Note…` exist; `New Window` is intentionally omitted. | `[ ] Pass` |
 | **Settings Shortcut (`⌘,`)** | Pressing `⌘,` opens the `Settings` sheet cleanly and returns focus to the triggering element on `Esc` / Close. | `[ ] Pass` |
 | **Help Menu & Zero-Key Compliance** | Open `Help > How to Use Sheafmark`, `Help > Privacy Policy`, `Help > Third-Party & CC BY 4.0 Notices` (confirm ABS/Stats NZ `ANZSRC 2020` `CC BY 4.0` + `17 U.S.C. § 105` `LCC` attribution), and `Help > Report a Concern`. Verify `How to Use Sheafmark` contains zero API-key procurement or billing instructions. | `[ ] Pass` |
 
@@ -31,7 +31,7 @@ Use this hands-on verification runbook to complete **Sign-Off #6** in `RELEASE_C
 Navigate the entire app without touching the trackpad/mouse:
 
 1. **Pane 1 — Sidebar (`Workspace` & `Projects`):**
-   - [ ] `Tab` / Arrow keys move cleanly between `Inbox`, `Custom Instructions`, `AI memories (CSV)`, and project folders under `Projects/`.
+   - [ ] `Tab` / Arrow keys move cleanly between `Inbox`, `Custom Instructions`, `AI memories`, and project folders under `Projects/`.
    - [ ] `+ New Project Folder` and `Reveal Vault Folder in Finder` buttons are focusable, show a clear focus ring, and measure `>= 28 pt` in height.
 2. **Pane 2 — Vault Search & Note List:**
    - [ ] `Tab` reaches `Vault Search Field`; typing `"primary sources" AND intitle:essay` filters notes live; entering an unsupported operator displays an orange inline notice readable by VoiceOver.
@@ -48,7 +48,7 @@ Navigate the entire app without touching the trackpad/mouse:
 
 Enable macOS VoiceOver (`⌘F5`) and confirm every critical control announces a meaningful label, role, and state (no unlabeled `"button"` or raw SF Symbol names):
 
-- [ ] **Sidebar Labels:** Announces `"Inbox Unfiled Notes"`, `"Custom Instructions Pinned Notes Folder"`, `"AI Memories Derived CSV Catalogue"`, `"Project Folder ..."`, `"Create New Project Folder"`, and `"Reveal Vault Folder in Finder"`.
+- [ ] **Sidebar Labels:** Announces `"Inbox Unfiled Notes"`, `"Custom Instructions Pinned Notes Folder"`, `"AI Memories Markdown Overview"`, `"Project Folder ..."`, `"Create New Project Folder"`, and `"Reveal Vault Folder in Finder"`.
 - [ ] **Search & Content:** Announces `"Vault Search Field"` and reads note titles, folder context, and unsupported-operator notices clearly.
 - [ ] **Pre-Send Redaction Sheet (`Review Send`):** VoiceOver moves focus into the modal sheet on open, reads redacted spans and outbound host consent notice (`Guideline 5.1.2(i)`), allows `Esc` to cancel without sending, and restores focus on close.
 - [ ] **Offline Crisis Card (`EgressGate`):** Entering a crisis test phrase locally triggers the offline Crisis Card (`000` / Lifeline `13 11 14`) before any network activity; VoiceOver reads the emergency numbers immediately.

@@ -38,3 +38,25 @@ Every external or public release transition requires fresh biometric device-owne
 2. **Hosted Static Privacy Policy & Staged TestFlight Upload:** Verify live `200 OK` hosted static Privacy Policy page, sign release archive with off-repo Developer certificates, and upload to TestFlight.
 3. **Phased Public Mac App Store Rollout:** Promote approved build using phased release with rollback monitoring active.
 4. **Optional Public GitHub Visibility Flip:** Re-verify `git log -p` zero-PII audit and `TRADEMARK_NOTICE.md` brand reservation before flipping repository visibility to Public.
+
+---
+
+## 4. Optional Off-Repo Developer ID Notarization (Direct `.dmg` Distribution Outside Mac App Store)
+
+This repository intentionally tracks **zero** signing certificates, Apple IDs, Team IDs, `.p12` files, or `.p8` keys. Local builds via `sh scripts/package_macos_app.sh` default to ad-hoc Hardened Runtime + App Sandbox signing (`--sign -`).
+
+To produce a signed, Apple-notarized, stapled, Gatekeeper-verified UDZO `.dmg` for direct distribution outside the Mac App Store using isolated local macOS Keychain credentials:
+
+```sh
+# One-time local Keychain profile setup (outside Git):
+xcrun notarytool store-credentials "sheafmark-notary" \
+  --apple-id "<your-apple-id>" \
+  --team-id "<your-team-id>" \
+  --password "<app-specific-password>"
+
+# Build Sheafmark.app with Developer ID + Hardened Runtime + --timestamp, package UDZO .dmg,
+# submit to Apple Notary Service, staple, verify with spctl, and refresh dist/SHA256SUMS.txt:
+SHEAFMARK_CODESIGN_IDENTITY="Developer ID Application: <Isolated Off-Repo Identity>" \
+SHEAFMARK_NOTARY_PROFILE="sheafmark-notary" \
+  ./scripts/notarize_release.sh 0.5.0
+```

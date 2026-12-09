@@ -5,6 +5,7 @@ import SheafmarkCore
 
 enum ActiveDocumentationSheet: String, Identifiable {
     case howToUse
+    case searchReference
     case privacyPolicy
     case thirdPartyNotices
     case reportConcern
@@ -15,6 +16,8 @@ enum ActiveDocumentationSheet: String, Identifiable {
         switch self {
         case .howToUse:
             return "Help > How to Use Sheafmark"
+        case .searchReference:
+            return "Help > Search Operators & Commands Reference"
         case .privacyPolicy:
             return "Help > Privacy Policy"
         case .thirdPartyNotices:
@@ -56,6 +59,7 @@ struct SheafmarkApp: App {
             SheafmarkMainWindowView(viewModel: workspaceState)
                 .frame(minWidth: 960, minHeight: 640)
         }
+        .defaultSize(width: 1180, height: 760)
         .commands {
             CommandGroup(replacing: .newItem) {
                 Button("New Conversation") {
@@ -67,10 +71,6 @@ struct SheafmarkApp: App {
                     workspaceState.presentAttachmentPicker()
                 }
                 .keyboardShortcut("o", modifiers: [.command])
-
-                Button("Import External AI History…") {
-                    workspaceState.presentHistoryImportPicker()
-                }
 
                 Divider()
 
@@ -87,9 +87,55 @@ struct SheafmarkApp: App {
                 .keyboardShortcut(",", modifiers: [.command])
             }
 
+            CommandGroup(after: .sidebar) {
+                Divider()
+
+                Button(workspaceState.paneVisibility.isNotesListVisible ? "Fold Notes & Search Pane" : "Expand Notes & Search Pane") {
+                    workspaceState.toggleWorkspacePane(.notesList)
+                }
+                .keyboardShortcut("1", modifiers: [.command, .option])
+                .disabled(workspaceState.paneVisibility.isNotesListVisible && !workspaceState.paneVisibility.canFold(.notesList))
+
+                Button(workspaceState.paneVisibility.isConversationVisible ? "Fold Conversation Pane" : "Expand Conversation Pane") {
+                    workspaceState.toggleWorkspacePane(.conversation)
+                }
+                .keyboardShortcut("2", modifiers: [.command, .option])
+                .disabled(workspaceState.paneVisibility.isConversationVisible && !workspaceState.paneVisibility.canFold(.conversation))
+
+                Button(workspaceState.paneVisibility.isInspectorVisible ? "Fold Inspector Pane" : "Expand Inspector Pane") {
+                    workspaceState.toggleWorkspacePane(.inspector)
+                }
+                .keyboardShortcut("3", modifiers: [.command, .option])
+                .disabled(workspaceState.paneVisibility.isInspectorVisible && !workspaceState.paneVisibility.canFold(.inspector))
+
+                Button("Expand All Workspace Panes") {
+                    workspaceState.paneVisibility.expandAll()
+                }
+                .keyboardShortcut("0", modifiers: [.command, .option])
+                .disabled(workspaceState.paneVisibility.visibleCount == 3)
+            }
+
+            CommandGroup(after: .textEditing) {
+                Divider()
+                Button("Focus Vault Search") {
+                    workspaceState.requestFocusVaultSearch()
+                }
+                .keyboardShortcut("f", modifiers: [.command, .shift])
+            }
+
             CommandGroup(replacing: .help) {
                 Button("How to Use Sheafmark") {
                     workspaceState.activeDocSheet = .howToUse
+                }
+                Button("Search Operators & Commands Reference") {
+                    workspaceState.activeDocSheet = .searchReference
+                }
+                Menu("Insert Search Operator") {
+                    ForEach(SearchOperatorHelpCatalog.operators) { op in
+                        Button(op.menuTitle) {
+                            workspaceState.insertSearchOperatorTemplate(op.insertTemplate)
+                        }
+                    }
                 }
                 Divider()
                 Button("Privacy Policy") {
@@ -119,10 +165,13 @@ final class WorkspaceViewModel {
     private var deepResearchActor: DeepResearchActor?
     private let egressGate: EgressGate
     private let catalogClassifier = CatalogClassifierActor()
-    private let archiveImporter = ArchiveImporterActor()
     private let attachmentCoordinator = AttachmentBookmarkCoordinator()
     private let apiKeyRegistry = APIKeyProfileRegistryActor()
     private let diagnosticsLogger = RedactedDiagnosticsLoggerActor(emitToUnifiedOSLog: false)
+    private var folderMonitor: VaultFolderMonitor?
+    private var appActivationObserver: NSObjectProtocol?
+    private var isScanningVault: Bool = false
+    private var pendingAutoLearnRescan: Bool = false
 
     // Navigation & Workspace State
     var projectFolders: [String] = [
@@ -136,14 +185,16 @@ final class WorkspaceViewModel {
     var selectedNoteRecord: IndexedNoteRecord?
     var activeNoteBodyPreview: String = ""
 
-    // Search, Composer & Inspector Controls
+    // Search, Composer, Pane Visibility & Inspector Controls
+    var paneVisibility = WorkspacePaneVisibilityState()
     var vaultSearchQuery: String = ""
+    var focusVaultSearchTrigger: Int = 0
     var promptDraft: String = ""
     var referenceURLInput: String = ""
     var activeReferenceURLs: [String] = []
     var attachedItemDescriptions: [String] = []
     var inspectorScope: InspectorInstructionScope = .project
-    var scopedInstructionText: String = "Write in concise Australian English with short paragraphs and active verbs."
+    var scopedInstructionText: String = "Write clearly, concisely, and respectfully in a neutral, objective tone with short paragraphs and active verbs."
     var isWebGroundingEnabledViaURL: Bool = false
     var isCloudPrivateFolder: Bool = false
     var isDeepResearchEnabled: Bool = false
@@ -199,6 +250,32 @@ final class WorkspaceViewModel {
         let ckptURL = containerDir.appendingPathComponent("ResearchCheckpoints", isDirectory: true)
         self.vaultIndexActor = try? VaultIndexActor(vaultRootURL: defaultVault, databaseURL: dbURL)
         self.deepResearchActor = try? DeepResearchActor(vaultRootURL: defaultVault, checkpointDirectoryURL: ckptURL)
+        startMonitoringVaultFolder()
+        registerAppActivationObserver()
+        scanVaultOnLifecycleEvent(reason: "launch", autoLearnMemories: true)
+    }
+
+    private func startMonitoringVaultFolder() {
+        folderMonitor?.stop()
+        let monitor = VaultFolderMonitor(rootURL: vaultRootURL) { [weak self] in
+            Task { @MainActor [weak self] in
+                self?.scanVaultOnLifecycleEvent(reason: "finder_folder_change", autoLearnMemories: true)
+            }
+        }
+        monitor.start()
+        folderMonitor = monitor
+    }
+
+    private func registerAppActivationObserver() {
+        appActivationObserver = NotificationCenter.default.addObserver(
+            forName: NSApplication.didBecomeActiveNotification,
+            object: nil,
+            queue: .main
+        ) { [weak self] _ in
+            Task { @MainActor [weak self] in
+                self?.scanVaultOnLifecycleEvent(reason: "app_active", autoLearnMemories: true)
+            }
+        }
     }
 
     var effectiveActiveModelID: String {
@@ -210,15 +287,32 @@ final class WorkspaceViewModel {
 
     var visibleNotesInSelectedFolder: [IndexedNoteRecord] {
         let query = vaultSearchQuery.trimmingCharacters(in: .whitespacesAndNewlines)
+        let parsed = query.isEmpty ? nil : SearchOperatorParser.parseSearchField(query)
         return indexedNotes.filter { note in
             let matchesFolder = selectedFolderPath == "AI memories"
+                || (selectedFolderPath == "Inbox" && note.folderPath == ".")
                 || note.folderPath == selectedFolderPath
                 || note.relativePath.hasPrefix(selectedFolderPath + "/")
             guard matchesFolder else { return false }
-            if query.isEmpty { return true }
-            return note.title.localizedCaseInsensitiveContains(query)
-                || note.relativePath.localizedCaseInsensitiveContains(query)
+            guard let parsed else { return true }
+            return parsed.matches(note.searchDocument)
         }
+    }
+
+    func toggleWorkspacePane(_ pane: WorkspaceSpacePane) {
+        _ = paneVisibility.toggle(pane)
+    }
+
+    func requestFocusVaultSearch() {
+        paneVisibility.ensureVisible(.notesList)
+        focusVaultSearchTrigger += 1
+    }
+
+    func insertSearchOperatorTemplate(_ template: String) {
+        paneVisibility.ensureVisible(.notesList)
+        let existing = vaultSearchQuery.trimmingCharacters(in: .whitespaces)
+        vaultSearchQuery = existing.isEmpty ? template : "\(existing) \(template)"
+        focusVaultSearchTrigger += 1
     }
 
     var searchOperatorNotices: [String] {
@@ -236,26 +330,80 @@ final class WorkspaceViewModel {
 
     // MARK: - Vault & Note Lifecycle Actions
 
-    func scanVaultOnLifecycleEvent(reason: String) {
-        let index = vaultIndexActor
+    func scanVaultOnLifecycleEvent(reason: String, autoLearnMemories: Bool = true) {
+        if isScanningVault {
+            if autoLearnMemories {
+                pendingAutoLearnRescan = true
+            }
+            return
+        }
+        guard let index = vaultIndexActor else { return }
+        isScanningVault = true
+        let vault = vaultActor
+        let scheme = activeClassificationScheme
+        let classifier = catalogClassifier
         let logger = diagnosticsLogger
+
         Task {
-            guard let index else { return }
+            defer {
+                self.isScanningVault = false
+                if self.pendingAutoLearnRescan {
+                    self.pendingAutoLearnRescan = false
+                    self.scanVaultOnLifecycleEvent(reason: "queued_finder_change", autoLearnMemories: true)
+                }
+            }
             do {
                 let report = try await index.scanVault()
                 let notes = try await index.allIndexedNotes()
                 self.indexedNotes = notes
+                self.syncDiscoveredProjectFolders(from: notes)
+
+                if autoLearnMemories && (report.indexedOrUpdatedCount > 0 || report.removedStaleCount > 0) {
+                    let indexResult = try? await classifier.rebuildAndExportMarkdownIndex(
+                        vault: vault,
+                        index: index,
+                        scheme: scheme
+                    )
+                    if reason == "finder_folder_change" || reason == "app_active" || reason == "queued_finder_change" {
+                        let learnedCount = report.indexedOrUpdatedCount
+                        let totalMemories = indexResult?.rows.count ?? notes.count
+                        if learnedCount > 0 {
+                            self.statusBanner = "Auto-learned \(learnedCount) new or updated Markdown memory file(s) from Finder (\(totalMemories) total memories)."
+                        } else if report.removedStaleCount > 0 {
+                            self.statusBanner = "Updated AI memories after \(report.removedStaleCount) removed Markdown file(s) (\(totalMemories) total memories)."
+                        }
+                    }
+                }
+
                 _ = await logger.recordEvent(
                     subsystem: .sqliteIndex,
                     severity: .info,
                     eventCode: "vault_scan_\(reason)",
                     numericMetrics: [
                         "updated": report.indexedOrUpdatedCount,
+                        "removed": report.removedStaleCount,
                         "skipped_stubs": report.skippedCloudOnlyStubCount
                     ]
                 )
             } catch {
                 self.statusBanner = "Vault scan skipped until a local folder is selected."
+            }
+        }
+    }
+
+    private func syncDiscoveredProjectFolders(from notes: [IndexedNoteRecord]) {
+        for note in notes {
+            let folder = note.folderPath
+            guard folder != ".",
+                  folder != "Inbox",
+                  folder != "Custom Instructions",
+                  folder != "AI memories",
+                  !folder.hasPrefix("_research"),
+                  !projectFolders.contains(folder) else {
+                continue
+            }
+            if folder.hasPrefix("Projects/") {
+                projectFolders.append(folder)
             }
         }
     }
@@ -274,8 +422,9 @@ final class WorkspaceViewModel {
         let ckptURL = containerRootURL.appendingPathComponent("ResearchCheckpoints", isDirectory: true)
         vaultIndexActor = try? VaultIndexActor(vaultRootURL: chosenURL, databaseURL: dbURL)
         deepResearchActor = try? DeepResearchActor(vaultRootURL: chosenURL, checkpointDirectoryURL: ckptURL)
+        startMonitoringVaultFolder()
         statusBanner = "Switched Vault folder to '\(chosenURL.lastPathComponent)'."
-        scanVaultOnLifecycleEvent(reason: "switch_vault")
+        scanVaultOnLifecycleEvent(reason: "switch_vault", autoLearnMemories: true)
     }
 
     func revealVaultInFinder() {
@@ -284,6 +433,7 @@ final class WorkspaceViewModel {
     }
 
     func startNewConversation() {
+        paneVisibility.ensureVisible(.conversation)
         let vault = vaultActor
         let folder = selectedFolderPath == "AI memories" ? "Inbox" : selectedFolderPath
         let ts = FilenameSanitizer.iso8601UTC()
@@ -310,6 +460,7 @@ final class WorkspaceViewModel {
     }
 
     func selectNote(_ record: IndexedNoteRecord) {
+        paneVisibility.ensureVisible(.conversation)
         selectedNoteRecord = record
         let vault = vaultActor
         Task {
@@ -328,7 +479,26 @@ final class WorkspaceViewModel {
         statusBanner = "Created project folder '\(path)'."
     }
 
-    func rebuildDerivedCatalogCSV() {
+    func rebuildDerivedMemoryMarkdownIndex() {
+        guard let index = vaultIndexActor else { return }
+        let vault = vaultActor
+        let scheme = activeClassificationScheme
+        let classifier = catalogClassifier
+        Task {
+            do {
+                let result = try await classifier.rebuildAndExportMarkdownIndex(
+                    vault: vault,
+                    index: index,
+                    scheme: scheme
+                )
+                self.statusBanner = "Refreshed AI memories/ai_memories_index.md (\(result.rows.count) Markdown memories, scheme: \(scheme.rawValue))."
+            } catch {
+                self.statusBanner = "Memory overview refresh deferred until Markdown notes exist in the Vault."
+            }
+        }
+    }
+
+    func exportOptionalCatalogCSV() {
         guard let index = vaultIndexActor else { return }
         let vault = vaultActor
         let scheme = activeClassificationScheme
@@ -340,14 +510,14 @@ final class WorkspaceViewModel {
                     index: index,
                     scheme: scheme
                 )
-                self.statusBanner = "Rebuilt AI memories/ai_memories_catalog.csv (\(result.rows.count) notes, scheme: \(scheme.rawValue))."
+                self.statusBanner = "Exported optional disposable overview AI memories/ai_memories_catalog.csv (\(result.rows.count) notes, scheme: \(scheme.rawValue))."
             } catch {
-                self.statusBanner = "Catalogue rebuild deferred until notes exist in the Vault."
+                self.statusBanner = "CSV export deferred until Markdown notes exist in the Vault."
             }
         }
     }
 
-    // MARK: - Composer, References, Attachments, Import, Deep Research & Delete Note
+    // MARK: - Composer, References, Attachments, Deep Research & Delete Note
 
     func addReferenceURLRow() {
         switch WorkspaceGuards.classifyReferenceURL(referenceURLInput) {
@@ -429,33 +599,6 @@ final class WorkspaceViewModel {
             }
             self.attachedItemDescriptions.append(contentsOf: added)
             self.statusBanner = "Referenced \(added.count) item(s) in place via security-scoped bookmarks."
-        }
-    }
-
-    func presentHistoryImportPicker() {
-        let panel = NSOpenPanel()
-        panel.canChooseFiles = true
-        panel.canChooseDirectories = false
-        panel.allowsMultipleSelection = false
-        panel.allowedContentTypes = [.zip, .json, .html]
-        panel.prompt = "Import History"
-        guard panel.runModal() == .OK, let selectedURL = panel.url else { return }
-
-        let importer = archiveImporter
-        let vault = vaultActor
-        let index = vaultIndexActor
-        Task {
-            do {
-                let report = try await importer.importArchiveOrFile(
-                    at: selectedURL,
-                    vault: vault,
-                    index: index
-                )
-                self.statusBanner = "Imported \(report.createdNotePaths.count) new, \(report.updatedUneditedNotePaths.count) updated, \(report.preservedUserEditedSidecarPaths.count) preserved sidecar note(s) (skipped \(report.skippedMalformedRecordCount) malformed)."
-                self.scanVaultOnLifecycleEvent(reason: "import_history")
-            } catch {
-                self.statusBanner = "Import blocked for safety: \(error)"
-            }
         }
     }
 
@@ -587,6 +730,7 @@ final class WorkspaceViewModel {
 
 struct SheafmarkMainWindowView: View {
     @Bindable var viewModel: WorkspaceViewModel
+    @FocusState private var isVaultSearchFocused: Bool
 
     var body: some View {
         NavigationSplitView {
@@ -599,9 +743,9 @@ struct SheafmarkMainWindowView: View {
                         Label("Custom Instructions", systemImage: "pin")
                             .tag("Custom Instructions")
                             .accessibilityLabel("Custom Instructions Pinned Notes Folder")
-                        Label("AI memories (CSV)", systemImage: "tablecells")
+                        Label("AI memories", systemImage: "doc.text.magnifyingglass")
                             .tag("AI memories")
-                            .accessibilityLabel("AI Memories Derived CSV Catalogue")
+                            .accessibilityLabel("AI Memories Markdown Overview")
                     }
                     Section("Projects") {
                         ForEach(viewModel.projectFolders.filter { $0.hasPrefix("Projects/") }, id: \.self) { folder in
@@ -630,193 +774,321 @@ struct SheafmarkMainWindowView: View {
                 }
                 .padding(8)
             }
-        } content: {
-            VStack(alignment: .leading, spacing: 8) {
-                TextField("Vault Search (e.g. \"primary sources\" AND intitle:essay)", text: $viewModel.vaultSearchQuery)
-                    .textFieldStyle(.roundedBorder)
-                    .accessibilityLabel("Vault Search Field")
-                    .padding([.horizontal, .top], 10)
-
-                ForEach(viewModel.searchOperatorNotices, id: \.self) { notice in
-                    Text(notice)
-                        .font(.caption)
-                        .foregroundStyle(.orange)
-                        .padding(.horizontal, 10)
-                }
-
-                HStack(spacing: 6) {
-                    Button("Deep Research Folder") {
-                        viewModel.runDeepResearchOnSelectedFolder()
-                    }
-                    .frame(minHeight: 28)
-                    .accessibilityLabel("Run Deep Research Across Selected Project Folder")
-
-                    if viewModel.selectedFolderPath == "AI memories" {
-                        Button("Rebuild CSV") {
-                            viewModel.rebuildDerivedCatalogCSV()
-                        }
-                        .frame(minHeight: 28)
-                        .accessibilityLabel("Rebuild Derived AI Memories CSV Catalogue")
-                    }
-                }
-                .padding(.horizontal, 10)
-
-                List {
-                    if viewModel.visibleNotesInSelectedFolder.isEmpty {
-                        Text("No notes yet — press ⌘N to start a conversation.")
-                            .foregroundStyle(.secondary)
-                    } else {
-                        ForEach(viewModel.visibleNotesInSelectedFolder, id: \.noteID) { record in
-                            Button(record.title) {
-                                viewModel.selectNote(record)
-                            }
-                            .buttonStyle(.plain)
-                            .frame(maxWidth: .infinity, minHeight: 28, alignment: .leading)
-                            .accessibilityLabel("Open Note \(record.title)")
-                        }
-                    }
-                }
-            }
-            .navigationTitle(viewModel.selectedFolderPath.components(separatedBy: "/").last ?? "Workspace")
+            .navigationSplitViewColumnWidth(min: 170, ideal: 195, max: 260)
         } detail: {
-            HStack(spacing: 0) {
-                VStack(alignment: .leading, spacing: 12) {
-                    HStack {
-                        Picker("Model", selection: Binding(
-                            get: { viewModel.effectiveActiveModelID },
-                            set: { viewModel.selectedConversationModelID = $0 }
-                        )) {
-                            ForEach(viewModel.modelPreferences.orderedModelIDs, id: \.self) { modelID in
-                                Text(modelID).tag(modelID)
-                            }
-                        }
-                        .frame(maxWidth: 260)
-                        .accessibilityLabel("Select Active AI Model")
+            HSplitView {
+                if viewModel.paneVisibility.isNotesListVisible {
+                    VStack(alignment: .leading, spacing: 8) {
+                        HStack(spacing: 6) {
+                            TextField("Vault Search (e.g. has:tag, is:untagged, (a OR b) -draft)", text: $viewModel.vaultSearchQuery)
+                                .textFieldStyle(.roundedBorder)
+                                .focused($isVaultSearchFocused)
+                                .onExitCommand {
+                                    if !viewModel.vaultSearchQuery.isEmpty {
+                                        viewModel.vaultSearchQuery = ""
+                                    }
+                                }
+                                .accessibilityLabel("Vault Search Field")
 
-                        Spacer()
-
-                        Button("Switch Folder…") {
-                            viewModel.switchVaultFolder()
-                        }
-                        .frame(minHeight: 28)
-                        .accessibilityLabel("Switch Local Vault Storage Folder")
-
-                        Button("Settings") {
-                            viewModel.showingSettingsSheet = true
-                        }
-                        .frame(minHeight: 28)
-                        .accessibilityLabel("Open Sheafmark Settings")
-                    }
-
-                    Text("AI Workspace Notice: Responses are generated by your selected AI model and are not clinical, legal, or financial advice.")
-                        .font(.caption)
-                        .foregroundStyle(.secondary)
-                        .accessibilityLabel("AI Interaction Disclosure")
-
-                    if let banner = viewModel.statusBanner {
-                        Text(banner)
-                            .font(.callout)
-                            .padding(8)
-                            .frame(maxWidth: .infinity, alignment: .leading)
-                            .background(.quaternary)
-                            .clipShape(RoundedRectangle(cornerRadius: 6))
-                    }
-
-                    ScrollView {
-                        Text(viewModel.activeNoteBodyPreview.isEmpty ? "Select a note or type a message below to begin." : viewModel.activeNoteBodyPreview)
-                            .frame(maxWidth: .infinity, alignment: .leading)
-                            .textSelection(.enabled)
-                    }
-
-                    // Pure Text Composer Only (Zero Microphone / Voice UI per Canonical v3.1; >= 28 pt WCAG 2.2 AA controls).
-                    HStack(spacing: 8) {
-                        Button("+ File / + Folder") {
-                            viewModel.presentAttachmentPicker()
-                        }
-                        .frame(minHeight: 28)
-                        .accessibilityLabel("Attach Files or Add Folders")
-
-                        TextField("Type a message (use 'search:' on a new line for search operators)…", text: $viewModel.promptDraft)
-                            .textFieldStyle(.roundedBorder)
-                            .onSubmit {
-                                viewModel.submitPromptPreview()
-                            }
-                            .accessibilityLabel("Message Prompt Text Field")
-
-                        Button("Review Send") {
-                            viewModel.showingRedactionPreview = true
-                        }
-                        .frame(minHeight: 28)
-                        .disabled(viewModel.isCloudPrivateFolder || viewModel.promptDraft.isEmpty)
-                        .accessibilityLabel("Review Redacted Payload Before Sending")
-
-                        Toggle("Deep Research", isOn: $viewModel.isDeepResearchEnabled)
-                            .toggleStyle(.button)
-                            .frame(minHeight: 28)
-                            .accessibilityLabel("Toggle Deep Research Mode")
-                    }
-                }
-                .padding()
-
-                Divider()
-
-                Form {
-                    Picker("Instructions Scope", selection: $viewModel.inspectorScope) {
-                        ForEach(InspectorInstructionScope.allCases) { scope in
-                            Text(scope.rawValue).tag(scope)
-                        }
-                    }
-                    .pickerStyle(.segmented)
-
-                    TextEditor(text: $viewModel.scopedInstructionText)
-                        .frame(height: 76)
-                        .accessibilityLabel("Natural Language Custom Instructions")
-
-                    Toggle("Cloud-Private Folder", isOn: $viewModel.isCloudPrivateFolder)
-                        .accessibilityLabel("Seal Folder as Cloud-Private")
-                    Text("Cloud-Private folders remain strictly on this Mac and never enter EgressGate.")
-                        .font(.caption)
-                        .foregroundStyle(.secondary)
-
-                    Picker("Catalogue Scheme", selection: $viewModel.activeClassificationScheme) {
-                        Text("LCC (Default)").tag(ClassificationScheme.lcc)
-                        Text("1876 Decimal").tag(ClassificationScheme.decimal1876PD)
-                        Text("ANZSRC 2020").tag(ClassificationScheme.anzsrc2020CCBY4)
-                    }
-
-                    Section("References (+ URL)") {
-                        TextField("https://…", text: $viewModel.referenceURLInput)
-                            .textFieldStyle(.roundedBorder)
-                        Button("+ Add Reference URL") {
-                            viewModel.addReferenceURLRow()
-                        }
-                        .frame(minHeight: 28)
-                        Text(viewModel.isWebGroundingEnabledViaURL ? "Web Search: ON (Provider Tool)" : "Web Search: OFF (Vault Only)")
-                            .font(.caption)
-                        ForEach(viewModel.activeReferenceURLs, id: \.self) { url in
-                            HStack {
-                                Text(url)
-                                    .font(.caption2)
-                                    .lineLimit(1)
-                                Spacer()
-                                Button("Remove") {
-                                    viewModel.removeReferenceURL(url)
+                            if !viewModel.vaultSearchQuery.isEmpty {
+                                Button("Clear") {
+                                    viewModel.vaultSearchQuery = ""
                                 }
                                 .frame(minHeight: 24)
+                                .accessibilityLabel("Clear Vault Search Query")
                             }
                         }
-                    }
+                        .padding([.horizontal, .top], 10)
+                        .onChange(of: viewModel.focusVaultSearchTrigger) { _, _ in
+                            isVaultSearchFocused = true
+                        }
 
-                    if !viewModel.attachedItemDescriptions.isEmpty {
-                        Section("Attachments (In-Place)") {
-                            ForEach(viewModel.attachedItemDescriptions, id: \.self) { item in
-                                Text(item).font(.caption2)
+                        ForEach(viewModel.searchOperatorNotices, id: \.self) { notice in
+                            Text(notice)
+                                .font(.caption)
+                                .foregroundStyle(.orange)
+                                .padding(.horizontal, 10)
+                        }
+
+                        HStack(spacing: 6) {
+                            Button("Deep Research Folder") {
+                                viewModel.runDeepResearchOnSelectedFolder()
+                            }
+                            .frame(minHeight: 28)
+                            .accessibilityLabel("Run Deep Research Across Selected Project Folder")
+
+                            if viewModel.selectedFolderPath == "AI memories" {
+                                Button("Refresh Index") {
+                                    viewModel.rebuildDerivedMemoryMarkdownIndex()
+                                }
+                                .frame(minHeight: 28)
+                                .accessibilityLabel("Refresh AI Memories Markdown Overview")
+
+                                Button("Export CSV") {
+                                    viewModel.exportOptionalCatalogCSV()
+                                }
+                                .frame(minHeight: 28)
+                                .accessibilityLabel("Export Optional Disposable CSV Overview")
+                            }
+                        }
+                        .padding(.horizontal, 10)
+
+                        List {
+                            if viewModel.visibleNotesInSelectedFolder.isEmpty {
+                                if !viewModel.vaultSearchQuery.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+                                    Text("No matching conversations or notes — press Esc to clear search.")
+                                        .foregroundStyle(.secondary)
+                                } else {
+                                    Text("No notes yet — press ⌘N to start a conversation.")
+                                        .foregroundStyle(.secondary)
+                                }
+                            } else {
+                                ForEach(viewModel.visibleNotesInSelectedFolder, id: \.noteID) { record in
+                                    Button(record.title) {
+                                        viewModel.selectNote(record)
+                                    }
+                                    .buttonStyle(.plain)
+                                    .frame(maxWidth: .infinity, minHeight: 28, alignment: .leading)
+                                    .accessibilityLabel("Open Note \(record.title)")
+                                }
                             }
                         }
                     }
+                    .frame(
+                        minWidth: 200,
+                        idealWidth: 240,
+                        maxWidth: viewModel.paneVisibility.visibleCount == 1 ? .infinity : 420,
+                        maxHeight: .infinity
+                    )
                 }
-                .padding()
-                .frame(width: 285)
+
+                if viewModel.paneVisibility.isConversationVisible {
+                    VStack(alignment: .leading, spacing: 12) {
+                        HStack {
+                            Picker("Model", selection: Binding(
+                                get: { viewModel.effectiveActiveModelID },
+                                set: { viewModel.selectedConversationModelID = $0 }
+                            )) {
+                                ForEach(viewModel.modelPreferences.orderedModelIDs, id: \.self) { modelID in
+                                    Text(modelID).tag(modelID)
+                                }
+                            }
+                            .frame(maxWidth: 260)
+                            .accessibilityLabel("Select Active AI Model")
+
+                            Spacer()
+
+                            Button("Switch Folder…") {
+                                viewModel.switchVaultFolder()
+                            }
+                            .frame(minHeight: 28)
+                            .accessibilityLabel("Switch Local Vault Storage Folder")
+
+                            Button("Settings") {
+                                viewModel.showingSettingsSheet = true
+                            }
+                            .frame(minHeight: 28)
+                            .accessibilityLabel("Open Sheafmark Settings")
+                        }
+
+                        Text("AI Workspace Notice: Responses are generated by your selected AI model and are not clinical, legal, or financial advice.")
+                            .font(.caption)
+                            .foregroundStyle(.secondary)
+                            .accessibilityLabel("AI Interaction Disclosure")
+
+                        if let banner = viewModel.statusBanner {
+                            Text(banner)
+                                .font(.callout)
+                                .padding(8)
+                                .frame(maxWidth: .infinity, alignment: .leading)
+                                .background(.quaternary)
+                                .clipShape(RoundedRectangle(cornerRadius: 6))
+                        }
+
+                        ScrollView {
+                            Text(viewModel.activeNoteBodyPreview.isEmpty ? "Select a note or type a message below to begin." : viewModel.activeNoteBodyPreview)
+                                .frame(maxWidth: .infinity, alignment: .leading)
+                                .textSelection(.enabled)
+                        }
+
+                        // Pure Text Composer Only (Zero Microphone / Voice UI per Canonical v3.1; >= 28 pt WCAG 2.2 AA controls).
+                        HStack(spacing: 8) {
+                            Button("+ File / + Folder") {
+                                viewModel.presentAttachmentPicker()
+                            }
+                            .frame(minHeight: 28)
+                            .accessibilityLabel("Attach Files or Add Folders")
+
+                            TextField("Type a message (use 'search:' on a new line for search operators)…", text: $viewModel.promptDraft)
+                                .textFieldStyle(.roundedBorder)
+                                .onSubmit {
+                                    viewModel.submitPromptPreview()
+                                }
+                                .accessibilityLabel("Message Prompt Text Field")
+
+                            Button("Review Send") {
+                                viewModel.showingRedactionPreview = true
+                            }
+                            .frame(minHeight: 28)
+                            .disabled(viewModel.isCloudPrivateFolder || viewModel.promptDraft.isEmpty)
+                            .accessibilityLabel("Review Redacted Payload Before Sending")
+
+                            Toggle("Deep Research", isOn: $viewModel.isDeepResearchEnabled)
+                                .toggleStyle(.button)
+                                .frame(minHeight: 28)
+                                .accessibilityLabel("Toggle Deep Research Mode")
+                        }
+                    }
+                    .padding()
+                    .frame(minWidth: 320, idealWidth: 460, maxWidth: .infinity, maxHeight: .infinity)
+                }
+
+                if viewModel.paneVisibility.isInspectorVisible {
+                    ScrollView {
+                        VStack(alignment: .leading, spacing: 14) {
+                            VStack(alignment: .leading, spacing: 6) {
+                                Text("Instructions Scope")
+                                    .font(.subheadline.weight(.semibold))
+
+                                Picker("Instructions Scope", selection: $viewModel.inspectorScope) {
+                                    ForEach(InspectorInstructionScope.allCases) { scope in
+                                        Text(scope.rawValue).tag(scope)
+                                    }
+                                }
+                                .labelsHidden()
+                                .pickerStyle(.segmented)
+                                .frame(maxWidth: .infinity)
+                                .accessibilityLabel("Instructions Scope")
+
+                                TextEditor(text: $viewModel.scopedInstructionText)
+                                    .font(.body)
+                                    .frame(minHeight: 84, maxHeight: 140)
+                                    .padding(4)
+                                    .background(Color(nsColor: .textBackgroundColor))
+                                    .clipShape(RoundedRectangle(cornerRadius: 6))
+                                    .overlay(
+                                        RoundedRectangle(cornerRadius: 6)
+                                            .stroke(Color(nsColor: .separatorColor), lineWidth: 1)
+                                    )
+                                    .accessibilityLabel("Natural Language Custom Instructions")
+                            }
+
+                            Divider()
+
+                            VStack(alignment: .leading, spacing: 4) {
+                                Toggle("Cloud-Private Folder", isOn: $viewModel.isCloudPrivateFolder)
+                                    .accessibilityLabel("Seal Folder as Cloud-Private")
+                                Text("Cloud-Private folders remain strictly on this Mac and never enter EgressGate.")
+                                    .font(.caption)
+                                    .foregroundStyle(.secondary)
+                                    .fixedSize(horizontal: false, vertical: true)
+                            }
+
+                            Divider()
+
+                            VStack(alignment: .leading, spacing: 6) {
+                                Text("Catalogue Scheme")
+                                    .font(.subheadline.weight(.semibold))
+                                Picker("Catalogue Scheme", selection: $viewModel.activeClassificationScheme) {
+                                    Text("LCC (Default)").tag(ClassificationScheme.lcc)
+                                    Text("1876 Decimal").tag(ClassificationScheme.decimal1876PD)
+                                    Text("ANZSRC 2020").tag(ClassificationScheme.anzsrc2020CCBY4)
+                                }
+                                .labelsHidden()
+                                .frame(maxWidth: .infinity, alignment: .leading)
+                                .accessibilityLabel("Catalogue Scheme")
+                            }
+
+                            Divider()
+
+                            VStack(alignment: .leading, spacing: 8) {
+                                Text("References (+ URL)")
+                                    .font(.subheadline.weight(.semibold))
+                                TextField("https://…", text: $viewModel.referenceURLInput)
+                                    .textFieldStyle(.roundedBorder)
+                                    .accessibilityLabel("Reference URL Input")
+                                Button("+ Add Reference URL") {
+                                    viewModel.addReferenceURLRow()
+                                }
+                                .frame(maxWidth: .infinity, minHeight: 28)
+                                Text(viewModel.isWebGroundingEnabledViaURL ? "Web Search: ON (Provider Tool)" : "Web Search: OFF (Vault Only)")
+                                    .font(.caption)
+                                    .foregroundStyle(.secondary)
+                                ForEach(viewModel.activeReferenceURLs, id: \.self) { url in
+                                    HStack(spacing: 6) {
+                                        Text(url)
+                                            .font(.caption2)
+                                            .lineLimit(1)
+                                            .truncationMode(.middle)
+                                        Spacer()
+                                        Button("Remove") {
+                                            viewModel.removeReferenceURL(url)
+                                        }
+                                        .frame(minHeight: 24)
+                                    }
+                                }
+                            }
+
+                            if !viewModel.attachedItemDescriptions.isEmpty {
+                                Divider()
+                                VStack(alignment: .leading, spacing: 6) {
+                                    Text("Attachments (In-Place)")
+                                        .font(.subheadline.weight(.semibold))
+                                    ForEach(viewModel.attachedItemDescriptions, id: \.self) { item in
+                                        Text(item)
+                                            .font(.caption2)
+                                            .fixedSize(horizontal: false, vertical: true)
+                                    }
+                                }
+                            }
+                        }
+                        .padding(14)
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                    }
+                    .frame(
+                        minWidth: 260,
+                        idealWidth: 300,
+                        maxWidth: viewModel.paneVisibility.visibleCount == 1 ? .infinity : 480,
+                        maxHeight: .infinity
+                    )
+                }
+            }
+            .navigationTitle(viewModel.selectedFolderPath.components(separatedBy: "/").last ?? "Sheafmark")
+            .toolbar {
+                ToolbarItemGroup(placement: .automatic) {
+                    Toggle(isOn: Binding(
+                        get: { viewModel.paneVisibility.isNotesListVisible },
+                        set: { _ = viewModel.paneVisibility.setVisible($0, for: .notesList) }
+                    )) {
+                        Label("Notes & Search", systemImage: "list.bullet.rectangle")
+                    }
+                    .toggleStyle(.button)
+                    .disabled(viewModel.paneVisibility.isNotesListVisible && !viewModel.paneVisibility.canFold(.notesList))
+                    .help(viewModel.paneVisibility.isNotesListVisible ? "Fold Notes & Search Pane (⌥⌘1)" : "Expand Notes & Search Pane (⌥⌘1)")
+                    .accessibilityLabel(viewModel.paneVisibility.isNotesListVisible ? "Fold Notes & Search Pane" : "Expand Notes & Search Pane")
+
+                    Toggle(isOn: Binding(
+                        get: { viewModel.paneVisibility.isConversationVisible },
+                        set: { _ = viewModel.paneVisibility.setVisible($0, for: .conversation) }
+                    )) {
+                        Label("Conversation", systemImage: "text.bubble")
+                    }
+                    .toggleStyle(.button)
+                    .disabled(viewModel.paneVisibility.isConversationVisible && !viewModel.paneVisibility.canFold(.conversation))
+                    .help(viewModel.paneVisibility.isConversationVisible ? "Fold Conversation Pane (⌥⌘2)" : "Expand Conversation Pane (⌥⌘2)")
+                    .accessibilityLabel(viewModel.paneVisibility.isConversationVisible ? "Fold Conversation Pane" : "Expand Conversation Pane")
+
+                    Toggle(isOn: Binding(
+                        get: { viewModel.paneVisibility.isInspectorVisible },
+                        set: { _ = viewModel.paneVisibility.setVisible($0, for: .inspector) }
+                    )) {
+                        Label("Inspector", systemImage: "sidebar.right")
+                    }
+                    .toggleStyle(.button)
+                    .disabled(viewModel.paneVisibility.isInspectorVisible && !viewModel.paneVisibility.canFold(.inspector))
+                    .help(viewModel.paneVisibility.isInspectorVisible ? "Fold Inspector Pane (⌥⌘3)" : "Expand Inspector Pane (⌥⌘3)")
+                    .accessibilityLabel(viewModel.paneVisibility.isInspectorVisible ? "Fold Inspector Pane" : "Expand Inspector Pane")
+                }
             }
         }
         .sheet(item: $viewModel.activeDocSheet) { sheet in
@@ -831,10 +1103,13 @@ struct SheafmarkMainWindowView: View {
                     .frame(minWidth: 44, minHeight: 28)
                     .accessibilityLabel("Close Documentation Sheet")
                 }
+                Divider()
                 ScrollView {
-                    Text(Self.loadBundledSheetMarkdown(for: sheet))
-                        .frame(maxWidth: .infinity, alignment: .leading)
-                        .textSelection(.enabled)
+                    FormattedMarkdownDocumentView(
+                        markdown: Self.loadBundledSheetMarkdown(for: sheet),
+                        suppressLeadingTitleMatching: sheet.windowTitle
+                    )
+                    .padding(.vertical, 4)
                 }
             }
             .padding(20)
@@ -874,7 +1149,7 @@ struct SheafmarkMainWindowView: View {
             VStack(alignment: .leading, spacing: 12) {
                 Text("Delete Note From Local Vault & Index?")
                     .font(.headline)
-                Text("This moves the selected Markdown file to your Mac's Trash, deletes its container SQLite FTS5 rows, and removes its derived CSV entry.")
+                Text("This moves the selected Markdown file to your Mac's Trash, deletes its container SQLite FTS5 rows, and refreshes your AI memories overview.")
                     .font(.body)
                 if !viewModel.citingResearchReportsForPendingDelete.isEmpty {
                     Text("Citing _research/ syntheses referencing this note:")
@@ -908,23 +1183,107 @@ struct SheafmarkMainWindowView: View {
         switch sheet {
         case .howToUse:
             resourceName = "HelpHowToUse"
+        case .searchReference:
+            return SearchOperatorHelpCatalog.formattedReferenceMarkdown()
         case .privacyPolicy:
             resourceName = "PrivacyPolicy"
         case .thirdPartyNotices:
             resourceName = "ThirdPartyNotices"
         case .reportConcern:
-            return """
-            # Report a Concern
-
-            - **Safety, AI Output, or Accessibility Issues:** Open an issue or advisory via the project's official repository support channel listed on the App Store product page.
-            - **Security Vulnerabilities:** Do not post security exploits publicly. Submit a private report via GitHub Private Vulnerability Reporting (`Security > Advisories > Report a vulnerability`) per `SECURITY.md` (24-hour critical acknowledgement / 72-hour standard acknowledgement).
-            """
+            return Self.reportConcernMarkdown
         }
         guard let url = Bundle.module.url(forResource: resourceName, withExtension: "md"),
               let text = try? String(contentsOf: url, encoding: .utf8) else {
             return "Document unavailable."
         }
         return text
+    }
+
+    static let reportConcernMarkdown = """
+    # Report a Concern
+
+    - **Safety, AI Output, or Accessibility Issues:** Open an issue or advisory via the project's official repository support channel listed on the App Store product page.
+    - **Security Vulnerabilities:** Do not post security exploits publicly. Submit a private report via GitHub Private Vulnerability Reporting (`Security > Advisories > Report a vulnerability`) per `SECURITY.md` (24-hour critical acknowledgement / 72-hour standard acknowledgement).
+    """
+}
+
+struct FormattedMarkdownDocumentView: View {
+    let markdown: String
+    var suppressLeadingTitleMatching: String? = nil
+
+    private var visibleBlocks: [FormattedMarkdownBlock] {
+        var blocks = MarkdownDocumentParser.parseBlocks(markdown)
+        if let matchTitle = suppressLeadingTitleMatching,
+           case .heading(_, 1, let headingText) = blocks.first,
+           headingText.trimmingCharacters(in: .whitespacesAndNewlines).caseInsensitiveCompare(
+               matchTitle.trimmingCharacters(in: .whitespacesAndNewlines)
+           ) == .orderedSame {
+            blocks.removeFirst()
+        }
+        return blocks
+    }
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 10) {
+            ForEach(visibleBlocks) { block in
+                switch block {
+                case .heading(_, let level, let text):
+                    Text(MarkdownDocumentParser.renderInlineAttributedString(text))
+                        .font(fontForHeading(level: level))
+                        .padding(.top, level == 1 ? 2 : 8)
+                        .padding(.bottom, 2)
+                        .accessibilityAddTraits(.isHeader)
+
+                case .paragraph(_, let text):
+                    Text(MarkdownDocumentParser.renderInlineAttributedString(text))
+                        .font(.body)
+                        .lineSpacing(3)
+                        .fixedSize(horizontal: false, vertical: true)
+
+                case .unorderedListItem(_, let text):
+                    HStack(alignment: .firstTextBaseline, spacing: 8) {
+                        Text("•")
+                            .font(.body.weight(.semibold))
+                            .foregroundStyle(.secondary)
+                        Text(MarkdownDocumentParser.renderInlineAttributedString(text))
+                            .font(.body)
+                            .lineSpacing(3)
+                            .fixedSize(horizontal: false, vertical: true)
+                    }
+                    .padding(.leading, 8)
+
+                case .orderedListItem(_, let number, let text):
+                    HStack(alignment: .firstTextBaseline, spacing: 8) {
+                        Text("\(number).")
+                            .font(.body.monospacedDigit().weight(.semibold))
+                            .foregroundStyle(.secondary)
+                            .frame(minWidth: 20, alignment: .trailing)
+                        Text(MarkdownDocumentParser.renderInlineAttributedString(text))
+                            .font(.body)
+                            .lineSpacing(3)
+                            .fixedSize(horizontal: false, vertical: true)
+                    }
+                    .padding(.leading, 4)
+
+                case .divider:
+                    Divider()
+                        .padding(.vertical, 6)
+                }
+            }
+        }
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .textSelection(.enabled)
+    }
+
+    private func fontForHeading(level: Int) -> Font {
+        switch level {
+        case 1:
+            return .title2.weight(.bold)
+        case 2:
+            return .title3.weight(.semibold)
+        default:
+            return .headline
+        }
     }
 }
 

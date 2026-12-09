@@ -16,6 +16,56 @@ public struct IndexedNoteRecord: Sendable, Equatable {
     public let pinned: Bool
     public let cloudPrivate: Bool
     public let referenceCount: Int
+    public let tags: [String]
+    public let headers: [String]
+    public let searchableBody: String
+
+    public init(
+        noteID: UUID,
+        relativePath: String,
+        folderPath: String,
+        title: String,
+        updatedUTC: String,
+        fileSize: Int64,
+        mtimeEpoch: Int64,
+        bodySHA256: String,
+        revision: String,
+        pinned: Bool,
+        cloudPrivate: Bool,
+        referenceCount: Int,
+        tags: [String] = [],
+        headers: [String] = [],
+        searchableBody: String = ""
+    ) {
+        self.noteID = noteID
+        self.relativePath = relativePath
+        self.folderPath = folderPath
+        self.title = title
+        self.updatedUTC = updatedUTC
+        self.fileSize = fileSize
+        self.mtimeEpoch = mtimeEpoch
+        self.bodySHA256 = bodySHA256
+        self.revision = revision
+        self.pinned = pinned
+        self.cloudPrivate = cloudPrivate
+        self.referenceCount = referenceCount
+        self.tags = tags
+        self.headers = headers
+        self.searchableBody = searchableBody
+    }
+
+    public var searchDocument: SearchDocument {
+        SearchDocument(
+            title: title,
+            headers: headers,
+            body: searchableBody,
+            relativePath: relativePath,
+            tags: tags,
+            updatedUTC: updatedUTC,
+            pinned: pinned,
+            cloudPrivate: cloudPrivate
+        )
+    }
 }
 
 public struct VaultScanReport: Sendable, Equatable {
@@ -141,12 +191,18 @@ public actor VaultIndexActor {
                 guard stdFile.hasPrefix(rootPath + "/") else { continue }
                 let relPath = String(stdFile.dropFirst(rootPath.count + 1))
 
+                // Skip the disposable generated Markdown overview so it never self-indexes or triggers rescan loops.
+                if relPath == MemoryCatalogExporter.derivedMarkdownIndexRelativePath {
+                    continue
+                }
+
                 let size = Int64(values.fileSize ?? 0)
                 let mtime = Int64((values.contentModificationDate ?? Date(timeIntervalSince1970: 0)).timeIntervalSince1970)
 
                 if let cached = existingByPath[relPath],
                    cached.fileSize == size,
-                   cached.mtimeEpoch == mtime {
+                   cached.mtimeEpoch == mtime,
+                   (!cached.searchableBody.isEmpty || size == 0) {
                     seenNoteIDs.insert(cached.noteID)
                     unchangedCount += 1
                     continue
@@ -157,10 +213,16 @@ public actor VaultIndexActor {
                 let parsed = ParsedVaultNote.parse(rawText)
 
                 // Preserve or persist frontmatter UUID if file lacked frontmatter on disk.
+                var finalSize = size
+                var finalMtime = mtime
                 if !rawText.hasPrefix("---\n") {
                     try Data(parsed.renderMarkdown().utf8).write(to: itemURL, options: .atomic)
-                    let refreshed = try itemURL.resourceValues(forKeys: [.fileSizeKey, .contentModificationDateKey])
-                    _ = refreshed
+                    var uncachedURL = URL(fileURLWithPath: itemURL.path)
+                    uncachedURL.removeAllCachedResourceValues()
+                    if let refreshed = try? uncachedURL.resourceValues(forKeys: [.fileSizeKey, .contentModificationDateKey]) {
+                        finalSize = Int64(refreshed.fileSize ?? Int(size))
+                        finalMtime = Int64((refreshed.contentModificationDate ?? Date(timeIntervalSince1970: TimeInterval(mtime))).timeIntervalSince1970)
+                    }
                 }
 
                 let bodyDigest = SHA256.hash(data: Data(parsed.body.utf8))
@@ -175,19 +237,24 @@ public actor VaultIndexActor {
 
                 let title = Self.inferTitle(from: parsed.body, fallbackFilename: itemURL.deletingPathExtension().lastPathComponent)
                 let folderPath = (relPath as NSString).deletingLastPathComponent
+                let extractedTags = MarkdownTagExtractor.extractTags(fromRawMarkdown: rawText, body: parsed.body)
+                let extractedHeaders = MarkdownTagExtractor.extractHeaders(fromBody: parsed.body)
                 let record = IndexedNoteRecord(
                     noteID: parsed.frontmatter.id,
                     relativePath: relPath,
                     folderPath: folderPath.isEmpty ? "." : folderPath,
                     title: title,
                     updatedUTC: parsed.frontmatter.updatedUTC,
-                    fileSize: Int64((try? itemURL.resourceValues(forKeys: [.fileSizeKey]).fileSize) ?? Int(size)),
-                    mtimeEpoch: Int64(((try? itemURL.resourceValues(forKeys: [.contentModificationDateKey]).contentModificationDate) ?? Date(timeIntervalSince1970: TimeInterval(mtime))).timeIntervalSince1970),
+                    fileSize: finalSize,
+                    mtimeEpoch: finalMtime,
                     bodySHA256: bodyDigest,
                     revision: parsed.frontmatter.revision,
                     pinned: parsed.frontmatter.pinned,
                     cloudPrivate: parsed.frontmatter.cloudPrivate,
-                    referenceCount: 0
+                    referenceCount: 0,
+                    tags: extractedTags,
+                    headers: extractedHeaders,
+                    searchableBody: parsed.body
                 )
 
                 try upsertNoteAndPassages(record: record, body: parsed.body)
@@ -222,90 +289,99 @@ public actor VaultIndexActor {
         return map.values.sorted { $0.updatedUTC > $1.updatedUTC }
     }
 
-    /// Searches indexed passages using `unicode61` (boolean/phrase/NEAR) or `trigram` (CJK & substring) plus metadata filters.
+    /// Evaluates the full Tockslip/Google Boolean AST (including `has:tag`, `-has:tag`, `is:untagged`, `tag:`, `OR`, `-`, `( )`, `AROUND(N)`, dates, headers, and paths)
+    /// strictly in volatile memory over indexed notes without persisting search history.
+    public func searchNotes(query: ParsedSearchQuery, includeCloudPrivate: Bool = true, limit: Int = 200) throws -> [IndexedNoteRecord] {
+        let all = try allIndexedNotes()
+        var matches: [IndexedNoteRecord] = []
+        let cap = max(1, limit)
+        for record in all {
+            if !includeCloudPrivate && record.cloudPrivate {
+                continue
+            }
+            if query.matches(record.searchDocument) {
+                matches.append(record)
+                if matches.count >= cap {
+                    break
+                }
+            }
+        }
+        return matches
+    }
+
+    /// Searches indexed passages using the full Boolean AST (supporting tag/untagged, nested Boolean groups, CJK, and proximity)
+    /// while returning best matching passages from FTS5 or note excerpts.
     public func search(query: ParsedSearchQuery, includeCloudPrivate: Bool = true, limit: Int = 20) throws -> [RetrievedPassageHit] {
+        let matchedNotes = try searchNotes(query: query, includeCloudPrivate: includeCloudPrivate, limit: max(limit, 50))
+        guard !matchedNotes.isEmpty else { return [] }
+
+        let matchedByID = Dictionary(uniqueKeysWithValues: matchedNotes.map { ($0.noteID, $0) })
         let useTrigram = Self.containsCJK(query.rawInput)
         let tableName = useTrigram ? "passages_fts_trigram" : "passages_fts_unicode"
 
-        var sql = """
-        SELECT m.note_id, m.title, m.relative_path, m.updated_utc, f.passage_text
-        FROM \(tableName) f
-        JOIN notes_meta m ON m.note_id = f.note_id
-        WHERE 1 = 1
-        """
-        var binds: [String] = []
-
-        if let ftsExpr = useTrigram ? query.trigramSubstringQuery : query.fts5MatchExpression, !ftsExpr.isEmpty {
-            binds.append(ftsExpr)
-            sql += " AND \(tableName) MATCH ?\(binds.count)"
-        }
-        if !includeCloudPrivate {
-            sql += " AND m.cloud_private = 0"
-        }
-        for titleTerm in query.titleFilters {
-            binds.append("%\(titleTerm)%")
-            sql += " AND m.title LIKE ?\(binds.count) COLLATE NOCASE"
-        }
-        for pathTerm in query.pathFilters {
-            binds.append("%\(pathTerm)%")
-            sql += " AND m.relative_path LIKE ?\(binds.count) COLLATE NOCASE"
-        }
-        for ext in query.fileExtensions {
-            let cleanExt = ext.hasPrefix(".") ? String(ext.dropFirst()) : ext
-            binds.append("%.\(cleanExt)")
-            sql += " AND m.relative_path LIKE ?\(binds.count) COLLATE NOCASE"
-        }
-        if let after = query.afterDateISO {
-            binds.append(after)
-            sql += " AND m.updated_utc >= ?\(binds.count)"
-        }
-        if let before = query.beforeDateISO {
-            binds.append(before + "T23:59:59Z")
-            sql += " AND m.updated_utc <= ?\(binds.count)"
-        }
-
-        sql += " ORDER BY m.updated_utc DESC LIMIT \(max(1, limit));"
-
-        guard let db else { throw VaultIndexError.sqliteFailure("Database closed") }
-        var stmt: OpaquePointer?
-        guard sqlite3_prepare_v2(db, sql, -1, &stmt, nil) == SQLITE_OK else {
-            throw VaultIndexError.sqliteFailure(String(cString: sqlite3_errmsg(db)))
-        }
-        defer { sqlite3_finalize(stmt) }
-
-        let transient = unsafeBitCast(-1, to: sqlite3_destructor_type.self)
-        for (idx, val) in binds.enumerated() {
-            sqlite3_bind_text(stmt, Int32(idx + 1), val, -1, transient)
-        }
-
         var hits: [RetrievedPassageHit] = []
-        while sqlite3_step(stmt) == SQLITE_ROW {
-            guard let idC = sqlite3_column_text(stmt, 0),
-                  let titleC = sqlite3_column_text(stmt, 1),
-                  let pathC = sqlite3_column_text(stmt, 2),
-                  let updC = sqlite3_column_text(stmt, 3),
-                  let passC = sqlite3_column_text(stmt, 4),
-                  let uuid = UUID(uuidString: String(cString: idC)) else {
-                continue
-            }
-            let title = String(cString: titleC)
-            let path = String(cString: pathC)
-            let passage = String(cString: passC)
+        var coveredNoteIDs: Set<UUID> = []
 
-            let combinedLower = "\(title) \(passage)".lowercased()
-            if query.excludedTerms.contains(where: { combinedLower.contains($0.lowercased()) }) {
-                continue
-            }
+        if let ftsExpr = useTrigram ? query.trigramSubstringQuery : query.fts5MatchExpression,
+           !ftsExpr.isEmpty,
+           let db {
+            let sql = """
+            SELECT m.note_id, m.title, m.relative_path, m.updated_utc, f.passage_text
+            FROM \(tableName) f
+            JOIN notes_meta m ON m.note_id = f.note_id
+            WHERE \(tableName) MATCH ?1
+            ORDER BY m.updated_utc DESC
+            LIMIT \(max(1, limit * 3));
+            """
+            var stmt: OpaquePointer?
+            if sqlite3_prepare_v2(db, sql, -1, &stmt, nil) == SQLITE_OK, let stmt {
+                defer { sqlite3_finalize(stmt) }
+                let transient = unsafeBitCast(-1, to: sqlite3_destructor_type.self)
+                sqlite3_bind_text(stmt, 1, ftsExpr, -1, transient)
 
+                while sqlite3_step(stmt) == SQLITE_ROW {
+                    guard let idC = sqlite3_column_text(stmt, 0),
+                          let titleC = sqlite3_column_text(stmt, 1),
+                          let pathC = sqlite3_column_text(stmt, 2),
+                          let updC = sqlite3_column_text(stmt, 3),
+                          let passC = sqlite3_column_text(stmt, 4),
+                          let uuid = UUID(uuidString: String(cString: idC)),
+                          matchedByID[uuid] != nil else {
+                        continue
+                    }
+                    let passage = String(cString: passC)
+                    hits.append(
+                        RetrievedPassageHit(
+                            noteID: uuid,
+                            title: String(cString: titleC),
+                            relativePath: String(cString: pathC),
+                            updatedUTC: String(cString: updC),
+                            passageText: passage
+                        )
+                    )
+                    coveredNoteIDs.insert(uuid)
+                    if hits.count >= max(1, limit) {
+                        return hits
+                    }
+                }
+            }
+        }
+
+        // Fill remaining hits for metadata/tag/untagged/OR-branch matches that FTS5 alone didn't return.
+        for record in matchedNotes where !coveredNoteIDs.contains(record.noteID) {
+            let firstChunk = Self.chunkIntoPassages(record.searchableBody).first ?? ""
             hits.append(
                 RetrievedPassageHit(
-                    noteID: uuid,
-                    title: title,
-                    relativePath: path,
-                    updatedUTC: String(cString: updC),
-                    passageText: passage
+                    noteID: record.noteID,
+                    title: record.title,
+                    relativePath: record.relativePath,
+                    updatedUTC: record.updatedUTC,
+                    passageText: firstChunk
                 )
             )
+            if hits.count >= max(1, limit) {
+                break
+            }
         }
         return hits
     }
@@ -344,7 +420,10 @@ public actor VaultIndexActor {
             revision TEXT NOT NULL,
             pinned INTEGER NOT NULL,
             cloud_private INTEGER NOT NULL,
-            reference_count INTEGER NOT NULL
+            reference_count INTEGER NOT NULL,
+            tags_csv TEXT NOT NULL DEFAULT '',
+            headers_text TEXT NOT NULL DEFAULT '',
+            body_text TEXT NOT NULL DEFAULT ''
         );
         CREATE VIRTUAL TABLE IF NOT EXISTS passages_fts_unicode USING fts5(
             note_id UNINDEXED,
@@ -368,6 +447,19 @@ public actor VaultIndexActor {
             sqlite3_close(handle)
             throw VaultIndexError.sqliteFailure(msg)
         }
+
+        // Idempotent migration for existing container SQLite indices created prior to tag/header/body columns.
+        let migrations = [
+            "ALTER TABLE notes_meta ADD COLUMN tags_csv TEXT NOT NULL DEFAULT '';",
+            "ALTER TABLE notes_meta ADD COLUMN headers_text TEXT NOT NULL DEFAULT '';",
+            "ALTER TABLE notes_meta ADD COLUMN body_text TEXT NOT NULL DEFAULT '';"
+        ]
+        for migrationSQL in migrations {
+            var migErr: UnsafeMutablePointer<CChar>?
+            if sqlite3_exec(handle, migrationSQL, nil, nil, &migErr) != SQLITE_OK {
+                sqlite3_free(migErr)
+            }
+        }
     }
 
     private func upsertNoteAndPassages(record: IndexedNoteRecord, body: String) throws {
@@ -382,8 +474,9 @@ public actor VaultIndexActor {
             let metaSQL = """
             INSERT INTO notes_meta (
                 note_id, relative_path, folder_path, title, updated_utc,
-                file_size, mtime_epoch, body_sha256, revision, pinned, cloud_private, reference_count
-            ) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12);
+                file_size, mtime_epoch, body_sha256, revision, pinned, cloud_private, reference_count,
+                tags_csv, headers_text, body_text
+            ) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15);
             """
             var stmt: OpaquePointer?
             guard sqlite3_prepare_v2(db, metaSQL, -1, &stmt, nil) == SQLITE_OK else {
@@ -391,6 +484,8 @@ public actor VaultIndexActor {
             }
             defer { sqlite3_finalize(stmt) }
             let transient = unsafeBitCast(-1, to: sqlite3_destructor_type.self)
+            let tagsCSV = record.tags.joined(separator: "\n")
+            let headersJoined = record.headers.joined(separator: "\n")
             sqlite3_bind_text(stmt, 1, idStr, -1, transient)
             sqlite3_bind_text(stmt, 2, record.relativePath, -1, transient)
             sqlite3_bind_text(stmt, 3, record.folderPath, -1, transient)
@@ -403,6 +498,9 @@ public actor VaultIndexActor {
             sqlite3_bind_int(stmt, 10, record.pinned ? 1 : 0)
             sqlite3_bind_int(stmt, 11, record.cloudPrivate ? 1 : 0)
             sqlite3_bind_int(stmt, 12, Int32(record.referenceCount))
+            sqlite3_bind_text(stmt, 13, tagsCSV, -1, transient)
+            sqlite3_bind_text(stmt, 14, headersJoined, -1, transient)
+            sqlite3_bind_text(stmt, 15, body, -1, transient)
             guard sqlite3_step(stmt) == SQLITE_DONE else {
                 throw VaultIndexError.sqliteFailure(String(cString: sqlite3_errmsg(db)))
             }
@@ -429,7 +527,8 @@ public actor VaultIndexActor {
         guard let db else { throw VaultIndexError.sqliteFailure("Closed") }
         let sql = """
         SELECT note_id, relative_path, folder_path, title, updated_utc,
-               file_size, mtime_epoch, body_sha256, revision, pinned, cloud_private, reference_count
+               file_size, mtime_epoch, body_sha256, revision, pinned, cloud_private, reference_count,
+               tags_csv, headers_text, body_text
         FROM notes_meta;
         """
         var stmt: OpaquePointer?
@@ -451,6 +550,11 @@ public actor VaultIndexActor {
                 continue
             }
             let rel = String(cString: pathC)
+            let tagsRaw = sqlite3_column_text(stmt, 12).map { String(cString: $0) } ?? ""
+            let headersRaw = sqlite3_column_text(stmt, 13).map { String(cString: $0) } ?? ""
+            let bodyText = sqlite3_column_text(stmt, 14).map { String(cString: $0) } ?? ""
+            let tagsList = tagsRaw.split(separator: "\n").map(String.init).filter { !$0.isEmpty }
+            let headersList = headersRaw.split(separator: "\n").map(String.init).filter { !$0.isEmpty }
             out[rel] = IndexedNoteRecord(
                 noteID: uuid,
                 relativePath: rel,
@@ -463,7 +567,10 @@ public actor VaultIndexActor {
                 revision: String(cString: revC),
                 pinned: sqlite3_column_int(stmt, 9) != 0,
                 cloudPrivate: sqlite3_column_int(stmt, 10) != 0,
-                referenceCount: Int(sqlite3_column_int(stmt, 11))
+                referenceCount: Int(sqlite3_column_int(stmt, 11)),
+                tags: tagsList,
+                headers: headersList,
+                searchableBody: bodyText
             )
         }
         return out

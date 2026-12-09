@@ -351,7 +351,7 @@ public actor DeepResearchActor {
         var skippedPrivate = 0
 
         for record in allNotes {
-            if record.relativePath.hasPrefix("AI memories/") ||
+            if record.relativePath == MemoryCatalogExporter.derivedMarkdownIndexRelativePath ||
                record.relativePath.hasPrefix("_research/") ||
                record.relativePath.contains("/_research/") {
                 continue

@@ -6,7 +6,6 @@ public enum DiagnosticSubsystem: String, Sendable, Equatable, Codable {
     case sqliteIndex = "sqlite_index"
     case egressGate = "egress_gate"
     case transport = "https_transport"
-    case importer = "archive_importer"
     case deepResearch = "deep_research"
     case workspaceUI = "workspace_ui"
 }

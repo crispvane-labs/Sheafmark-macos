@@ -176,7 +176,7 @@ public actor CatalogClassifierActor {
     ) -> ClassificationTranscriptSample {
         let headings = extractHeadings(from: body)
         let tocPath = headings.isEmpty ? title : headings.prefix(3).joined(separator: " > ")
-        let tags = extractInlineHashtags(from: body)
+        let tags = MarkdownTagExtractor.extractTags(fromRawMarkdown: body, body: body)
         let excerpt = extractFirstSentenceExcerpt(from: body, fallbackTitle: title)
 
         let headerSummary = "Title: \(title)\nHeadings: \(tocPath)"
@@ -304,7 +304,30 @@ public actor CatalogClassifierActor {
         )
     }
 
-    /// Classifies all resident indexed notes in the vault and atomically exports `AI memories/ai_memories_catalog.csv`.
+    /// Classifies all resident indexed Markdown memory notes and atomically exports the disposable overview `AI memories/ai_memories_index.md`.
+    public func rebuildAndExportMarkdownIndex(
+        vault: VaultActor,
+        index: VaultIndexActor,
+        scheme: ClassificationScheme,
+        backend: CatalogClassificationBackend = .localOnDeviceOrLexical,
+        egressGate: EgressGate? = nil
+    ) async throws -> (markdownURL: URL, rows: [MemoryCatalogRow]) {
+        let rows = try await classifyAllVaultNotes(
+            vault: vault,
+            index: index,
+            scheme: scheme,
+            backend: backend,
+            egressGate: egressGate
+        )
+        let url = try MemoryCatalogExporter.exportDerivedMarkdownIndex(
+            rows: rows,
+            scheme: scheme,
+            toVaultRoot: vault.vaultRootURL
+        )
+        return (url, rows)
+    }
+
+    /// Classifies all resident indexed notes in the vault and atomically exports optional disposable `AI memories/ai_memories_catalog.csv`.
     public func rebuildAndExportCatalogCSV(
         vault: VaultActor,
         index: VaultIndexActor,
@@ -312,12 +335,33 @@ public actor CatalogClassifierActor {
         backend: CatalogClassificationBackend = .localOnDeviceOrLexical,
         egressGate: EgressGate? = nil
     ) async throws -> (csvURL: URL, rows: [MemoryCatalogRow]) {
+        let rows = try await classifyAllVaultNotes(
+            vault: vault,
+            index: index,
+            scheme: scheme,
+            backend: backend,
+            egressGate: egressGate
+        )
+        let url = try MemoryCatalogExporter.exportDerivedCatalogCSV(
+            rows: rows,
+            toVaultRoot: vault.vaultRootURL
+        )
+        return (url, rows)
+    }
+
+    private func classifyAllVaultNotes(
+        vault: VaultActor,
+        index: VaultIndexActor,
+        scheme: ClassificationScheme,
+        backend: CatalogClassificationBackend,
+        egressGate: EgressGate?
+    ) async throws -> [MemoryCatalogRow] {
         let records = try await index.allIndexedNotes()
         var rows: [MemoryCatalogRow] = []
         rows.reserveCapacity(records.count)
 
         for record in records {
-            if record.relativePath.hasPrefix("AI memories/") {
+            if record.relativePath == MemoryCatalogExporter.derivedMarkdownIndexRelativePath {
                 continue
             }
             let parsed = try await vault.readNote(relativePath: record.relativePath)
@@ -330,12 +374,7 @@ public actor CatalogClassifierActor {
             )
             rows.append(row)
         }
-
-        let url = try MemoryCatalogExporter.exportDerivedCatalogCSV(
-            rows: rows,
-            toVaultRoot: vault.vaultRootURL
-        )
-        return (url, rows)
+        return rows
     }
 
     // MARK: - Private Lexical & Metadata Helpers

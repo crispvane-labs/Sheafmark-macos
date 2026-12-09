@@ -10,7 +10,7 @@ Sheafmark is a single-window, pure-text macOS desktop workspace over a user-owne
 - **Zero Bundled Keys & Zero Developer Servers:** Ships with zero preset external API keys and operates zero backend servers. User-supplied keys reside strictly in the local macOS Keychain (`kSecAttrAccessibleWhenUnlockedThisDeviceOnly`).
 - **Per-Turn Atomic Persistence (`VaultActor`):** Writes every turn atomically (`pending_response: true` written before opening any network socket) and performs `size + mtime`-first external scans on launch, `Cmd+N`, and conversation selection without mass-downloading cloud-only stubs.
 - **Unified `EgressGate`:** Enforces `cloud_private: true` folder exclusion, per-host explicit consent (Apple App Review Guideline `5.1.2(i)`), universal outbound PII/health/financial redaction, offline pre-send crisis support resources, a dated Model-ID price table with a monthly `AUD` spending ceiling, and a strict free-model hard-stop (never failing over automatically to paid models).
-- **Three-Scheme Derived Memory Catalogue:** Container-isolated SQLite `FTS5` (`unicode61` + `trigram`) exports an RFC 4180 formula-safe `AI memories/ai_memories_catalog.csv` supporting `LCC`, `DECIMAL_1876_PD`, and `ANZSRC_2020_CCBY4`.
+- **Markdown-First AI Memories & Local Index:** Canonical Markdown (`.md`) files added or edited in the Vault Finder folder are auto-learned into a container-isolated SQLite `FTS5` (`unicode61` + `trigram`) search index, generating a disposable Markdown overview (`AI memories/ai_memories_index.md`, with optional on-demand RFC 4180 CSV export) supporting `LCC`, `DECIMAL_1876_PD`, and `ANZSRC_2020_CCBY4`.
 
 ## Building & Testing (Clean Out-of-Tree Build)
 

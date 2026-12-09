@@ -5,8 +5,9 @@ set -eu
 
 REPO_ROOT="$(CDPATH= cd -- "$(dirname -- "$0")/.." && pwd)"
 BUILD_SCRATCH="${SHEAFMARK_RELEASE_SCRATCH:-/tmp/sheafmark-release-build}"
-DIST_DIR="$REPO_ROOT/dist"
+DIST_DIR="${SHEAFMARK_DIST_DIR:-$REPO_ROOT/dist}"
 APP_BUNDLE="$DIST_DIR/Sheafmark.app"
+SIGN_IDENTITY="${SHEAFMARK_CODESIGN_IDENTITY:--}"
 CONTENTS_DIR="$APP_BUNDLE/Contents"
 MACOS_DIR="$CONTENTS_DIR/MacOS"
 RESOURCES_DIR="$CONTENTS_DIR/Resources"
@@ -81,8 +82,13 @@ echo "[3/5] Validating Info.plist and PrivacyInfo.xcprivacy..."
 plutil -lint "$CONTENTS_DIR/Info.plist"
 plutil -lint "$RESOURCES_DIR/PrivacyInfo.xcprivacy"
 
-echo "[4/5] Applying local ad-hoc App Sandbox signature for local macOS testing..."
-codesign --force --deep --sign - --entitlements "$ENTITLEMENTS_PLIST" "$APP_BUNDLE"
+if [ "$SIGN_IDENTITY" = "-" ]; then
+  echo "[4/5] Applying local ad-hoc Hardened Runtime + App Sandbox signature for local macOS testing..."
+  codesign --force --deep --options runtime --sign - --entitlements "$ENTITLEMENTS_PLIST" "$APP_BUNDLE"
+else
+  echo "[4/5] Applying Developer ID Hardened Runtime + Timestamp + App Sandbox signature..."
+  codesign --force --deep --options runtime --timestamp --sign "$SIGN_IDENTITY" --entitlements "$ENTITLEMENTS_PLIST" "$APP_BUNDLE"
+fi
 codesign --verify --deep --strict "$APP_BUNDLE"
 
 echo "[5/5] Verifying RC compliance and confirming dist/ remains Git-ignored..."

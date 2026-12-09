@@ -7,7 +7,7 @@
 Sheafmark operates locally on your Mac. The developer operates no backend server and does not collect, store, sell, or receive your personal data, Personal Identifying Information (PII), Markdown notes, prompts, search index data, API keys, analytics, advertising identifiers, or third-party crash telemetry.
 
 ## 2. Data Stored Locally on Your Mac
-- **Plain Markdown Vault:** Your notes, folders, and derived CSV catalogue remain plain text files inside the local folder you choose via macOS `NSOpenPanel` (such as `~/Documents/SheafmarkVault`, iCloud Drive, or a local cloud-synced folder). Protection at rest relies on macOS FileVault and your chosen storage provider; enabling macOS FileVault is recommended.
+- **Plain Markdown Vault:** Your canonical notes, AI memory files, project folders, and disposable Markdown overview (`AI memories/ai_memories_index.md`, plus optional CSV export) remain plain text files inside the local folder you choose via macOS `NSOpenPanel` (such as `~/Documents/SheafmarkVault`, iCloud Drive, or a local cloud-synced folder). Protection at rest relies on macOS FileVault and your chosen storage provider; enabling macOS FileVault is recommended.
 - **Container Search Index:** A disposable SQLite search index is stored locally inside Sheafmark's macOS App Sandbox container and can be deleted or rebuilt at any time.
 - **macOS Keychain:** Any API keys you enter are stored exclusively in your Mac's local Keychain (`kSecAttrAccessibleWhenUnlockedThisDeviceOnly`) and are never written to your Markdown vault.
 

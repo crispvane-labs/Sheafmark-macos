@@ -232,7 +232,7 @@ public actor VaultActor {
         return FileManager.default.fileExists(atPath: targetURL.path)
     }
 
-    /// Writes a complete `ParsedVaultNote` atomically through `VaultActor` (sole disk writer for imports and syntheses).
+    /// Writes a complete `ParsedVaultNote` atomically through `VaultActor` (sole disk writer for notes and syntheses).
     public func writeCompleteNote(relativePath: String, note: ParsedVaultNote) throws {
         let targetURL = try resolveSafeURL(relativePath: relativePath)
         try atomicCoordinatedWrite(note.renderMarkdown(), to: targetURL)
