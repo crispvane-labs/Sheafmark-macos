@@ -227,6 +227,17 @@ public actor VaultActor {
         return ParsedVaultNote.parse(raw)
     }
 
+    public func noteExists(relativePath: String) throws -> Bool {
+        let targetURL = try resolveSafeURL(relativePath: relativePath)
+        return FileManager.default.fileExists(atPath: targetURL.path)
+    }
+
+    /// Writes a complete `ParsedVaultNote` atomically through `VaultActor` (sole disk writer for imports and syntheses).
+    public func writeCompleteNote(relativePath: String, note: ParsedVaultNote) throws {
+        let targetURL = try resolveSafeURL(relativePath: relativePath)
+        try atomicCoordinatedWrite(note.renderMarkdown(), to: targetURL)
+    }
+
     /// Implements `File > Delete Note…` moving the Markdown file to the macOS Trash cleanly.
     public func moveNoteToTrash(relativePath: String) throws -> URL? {
         let targetURL = try resolveSafeURL(relativePath: relativePath)

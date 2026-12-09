@@ -1,14 +1,14 @@
 {
   "bomFormat": "CycloneDX",
   "specVersion": "1.5",
-  "version": 4,
+  "version": 5,
   "metadata": {
-    "timestamp": "2026-12-09T10:51:00Z",
+    "timestamp": "2026-12-09T11:01:00Z",
     "component": {
       "type": "application",
       "name": "Sheafmark",
-      "version": "0.4.0-m4a-transport",
-      "purl": "pkg:swift/au.com.sheafmark.macos@0.4.0-m4a-transport",
+      "version": "0.4.0-m4b-importer",
+      "purl": "pkg:swift/au.com.sheafmark.macos@0.4.0-m4b-importer",
       "licenses": [
         {
           "license": {
