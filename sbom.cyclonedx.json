@@ -1,0 +1,35 @@
+{
+  "bomFormat": "CycloneDX",
+  "specVersion": "1.5",
+  "version": 1,
+  "metadata": {
+    "timestamp": "2026-12-09T09:55:00Z",
+    "component": {
+      "type": "application",
+      "name": "Sheafmark",
+      "version": "0.1.0",
+      "purl": "pkg:swift/au.com.sheafmark.macos@0.1.0",
+      "licenses": [
+        {
+          "license": {
+            "id": "MIT"
+          }
+        }
+      ]
+    }
+  },
+  "components": [
+    {
+      "type": "data",
+      "name": "ANZSRC-2020-Fields-of-Research-Outline",
+      "version": "2020",
+      "licenses": [
+        {
+          "license": {
+            "id": "CC-BY-4.0"
+          }
+        }
+      ]
+    }
+  ]
+}
