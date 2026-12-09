@@ -1,0 +1,542 @@
+import Foundation
+import SQLite3
+import CryptoKit
+import Darwin
+
+public struct IndexedNoteRecord: Sendable, Equatable {
+    public let noteID: UUID
+    public let relativePath: String
+    public let folderPath: String
+    public let title: String
+    public let updatedUTC: String
+    public let fileSize: Int64
+    public let mtimeEpoch: Int64
+    public let bodySHA256: String
+    public let revision: String
+    public let pinned: Bool
+    public let cloudPrivate: Bool
+    public let referenceCount: Int
+}
+
+public struct VaultScanReport: Sendable, Equatable {
+    public let indexedOrUpdatedCount: Int
+    public let unchangedSkippedHashCount: Int
+    public let skippedCloudOnlyStubCount: Int
+    public let removedStaleCount: Int
+}
+
+public struct RetrievedPassageHit: Sendable, Equatable {
+    public let noteID: UUID
+    public let title: String
+    public let relativePath: String
+    public let updatedUTC: String
+    public let passageText: String
+}
+
+public enum VaultIndexError: Error, Equatable, Sendable {
+    case indexInsideVaultForbidden
+    case sqliteFailure(String)
+}
+
+private final class SQLiteConnectionBox: @unchecked Sendable {
+    let handle: OpaquePointer
+
+    init(handle: OpaquePointer) {
+        self.handle = handle
+    }
+
+    deinit {
+        sqlite3_close(handle)
+    }
+}
+
+/// Container-isolated SQLite FTS5 (`unicode61` + `trigram`) index and cloud-stub-safe `size + mtime` scanner.
+public actor VaultIndexActor {
+    public let vaultRootURL: URL
+    public let databaseURL: URL
+    private let connection: SQLiteConnectionBox
+    private var db: OpaquePointer? { connection.handle }
+
+    public init(vaultRootURL: URL, databaseURL: URL) throws {
+        let stdVault = vaultRootURL.standardizedFileURL.path
+        let stdDB = databaseURL.standardizedFileURL.path
+        if stdDB == stdVault || stdDB.hasPrefix(stdVault + "/") {
+            throw VaultIndexError.indexInsideVaultForbidden
+        }
+        self.vaultRootURL = vaultRootURL
+        self.databaseURL = databaseURL
+
+        try FileManager.default.createDirectory(
+            at: databaseURL.deletingLastPathComponent(),
+            withIntermediateDirectories: true
+        )
+
+        var handle: OpaquePointer?
+        if sqlite3_open_v2(
+            databaseURL.path,
+            &handle,
+            SQLITE_OPEN_CREATE | SQLITE_OPEN_READWRITE | SQLITE_OPEN_FULLMUTEX,
+            nil
+        ) != SQLITE_OK {
+            let msg = handle.flatMap { String(cString: sqlite3_errmsg($0)) } ?? "open failed"
+            if let handle { sqlite3_close(handle) }
+            throw VaultIndexError.sqliteFailure(msg)
+        }
+        guard let validHandle = handle else {
+            throw VaultIndexError.sqliteFailure("SQLite handle was nil")
+        }
+        try Self.bootstrapSchema(on: validHandle)
+        self.connection = SQLiteConnectionBox(handle: validHandle)
+    }
+
+    /// Scans local vault metadata (`size + mtime` first), skipping cloud-only unhydrated stubs (`.icloud` / `SF_DATALESS`).
+    public func scanVault() throws -> VaultScanReport {
+        let existingByPath = try fetchAllRecordsByPath()
+        let existingByID = Dictionary(uniqueKeysWithValues: existingByPath.values.map { ($0.noteID, $0) })
+
+        var seenNoteIDs: Set<UUID> = []
+        var updatedCount = 0
+        var unchangedCount = 0
+        var cloudStubCount = 0
+
+        let fm = FileManager.default
+        let resourceKeys: Set<URLResourceKey> = [
+            .isRegularFileKey,
+            .isDirectoryKey,
+            .fileSizeKey,
+            .contentModificationDateKey,
+            .isUbiquitousItemKey,
+            .ubiquitousItemDownloadingStatusKey
+        ]
+
+        let rootPath = vaultRootURL.standardizedFileURL.path
+        if let enumerator = fm.enumerator(
+            at: vaultRootURL,
+            includingPropertiesForKeys: Array(resourceKeys),
+            options: []
+        ) {
+            while let itemURL = enumerator.nextObject() as? URL {
+                let name = itemURL.lastPathComponent
+                if name.hasSuffix(".icloud") {
+                    cloudStubCount += 1
+                    continue
+                }
+                if name.hasPrefix(".") {
+                    if (try? itemURL.resourceValues(forKeys: [.isDirectoryKey]).isDirectory) == true {
+                        enumerator.skipDescendants()
+                    }
+                    continue
+                }
+                guard itemURL.pathExtension.lowercased() == "md" else { continue }
+
+                if Self.isCloudOnlyStub(url: itemURL) {
+                    cloudStubCount += 1
+                    continue
+                }
+
+                let values = try itemURL.resourceValues(forKeys: resourceKeys)
+                guard values.isRegularFile == true else { continue }
+
+                let stdFile = itemURL.standardizedFileURL.path
+                guard stdFile.hasPrefix(rootPath + "/") else { continue }
+                let relPath = String(stdFile.dropFirst(rootPath.count + 1))
+
+                let size = Int64(values.fileSize ?? 0)
+                let mtime = Int64((values.contentModificationDate ?? Date(timeIntervalSince1970: 0)).timeIntervalSince1970)
+
+                if let cached = existingByPath[relPath],
+                   cached.fileSize == size,
+                   cached.mtimeEpoch == mtime {
+                    seenNoteIDs.insert(cached.noteID)
+                    unchangedCount += 1
+                    continue
+                }
+
+                // Read and hash body ONLY for locally resident changed files.
+                let rawText = try String(contentsOf: itemURL, encoding: .utf8)
+                let parsed = ParsedVaultNote.parse(rawText)
+
+                // Preserve or persist frontmatter UUID if file lacked frontmatter on disk.
+                if !rawText.hasPrefix("---\n") {
+                    try Data(parsed.renderMarkdown().utf8).write(to: itemURL, options: .atomic)
+                    let refreshed = try itemURL.resourceValues(forKeys: [.fileSizeKey, .contentModificationDateKey])
+                    _ = refreshed
+                }
+
+                let bodyDigest = SHA256.hash(data: Data(parsed.body.utf8))
+                    .map { String(format: "%02x", $0) }
+                    .joined()
+
+                if let priorSameID = existingByID[parsed.frontmatter.id],
+                   priorSameID.bodySHA256 == bodyDigest,
+                   priorSameID.relativePath != relPath {
+                    // Pure file rename or folder move: keep note_id and update paths without re-chunking unchanged text if identical.
+                }
+
+                let title = Self.inferTitle(from: parsed.body, fallbackFilename: itemURL.deletingPathExtension().lastPathComponent)
+                let folderPath = (relPath as NSString).deletingLastPathComponent
+                let record = IndexedNoteRecord(
+                    noteID: parsed.frontmatter.id,
+                    relativePath: relPath,
+                    folderPath: folderPath.isEmpty ? "." : folderPath,
+                    title: title,
+                    updatedUTC: parsed.frontmatter.updatedUTC,
+                    fileSize: Int64((try? itemURL.resourceValues(forKeys: [.fileSizeKey]).fileSize) ?? Int(size)),
+                    mtimeEpoch: Int64(((try? itemURL.resourceValues(forKeys: [.contentModificationDateKey]).contentModificationDate) ?? Date(timeIntervalSince1970: TimeInterval(mtime))).timeIntervalSince1970),
+                    bodySHA256: bodyDigest,
+                    revision: parsed.frontmatter.revision,
+                    pinned: parsed.frontmatter.pinned,
+                    cloudPrivate: parsed.frontmatter.cloudPrivate,
+                    referenceCount: 0
+                )
+
+                try upsertNoteAndPassages(record: record, body: parsed.body)
+                seenNoteIDs.insert(record.noteID)
+                updatedCount += 1
+            }
+        }
+
+        var removedCount = 0
+        for oldID in existingByID.keys where !seenNoteIDs.contains(oldID) {
+            try deleteNote(noteID: oldID)
+            removedCount += 1
+        }
+
+        return VaultScanReport(
+            indexedOrUpdatedCount: updatedCount,
+            unchangedSkippedHashCount: unchangedCount,
+            skippedCloudOnlyStubCount: cloudStubCount,
+            removedStaleCount: removedCount
+        )
+    }
+
+    public func deleteNote(noteID: UUID) throws {
+        let idStr = noteID.uuidString
+        try execParameterized("DELETE FROM notes_meta WHERE note_id = ?1;", binds: [idStr])
+        try execParameterized("DELETE FROM passages_fts_unicode WHERE note_id = ?1;", binds: [idStr])
+        try execParameterized("DELETE FROM passages_fts_trigram WHERE note_id = ?1;", binds: [idStr])
+    }
+
+    public func allIndexedNotes() throws -> [IndexedNoteRecord] {
+        let map = try fetchAllRecordsByPath()
+        return map.values.sorted { $0.updatedUTC > $1.updatedUTC }
+    }
+
+    /// Searches indexed passages using `unicode61` (boolean/phrase/NEAR) or `trigram` (CJK & substring) plus metadata filters.
+    public func search(query: ParsedSearchQuery, includeCloudPrivate: Bool = true, limit: Int = 20) throws -> [RetrievedPassageHit] {
+        let useTrigram = Self.containsCJK(query.rawInput)
+        let tableName = useTrigram ? "passages_fts_trigram" : "passages_fts_unicode"
+
+        var sql = """
+        SELECT m.note_id, m.title, m.relative_path, m.updated_utc, f.passage_text
+        FROM \(tableName) f
+        JOIN notes_meta m ON m.note_id = f.note_id
+        WHERE 1 = 1
+        """
+        var binds: [String] = []
+
+        if let ftsExpr = useTrigram ? query.trigramSubstringQuery : query.fts5MatchExpression, !ftsExpr.isEmpty {
+            binds.append(ftsExpr)
+            sql += " AND \(tableName) MATCH ?\(binds.count)"
+        }
+        if !includeCloudPrivate {
+            sql += " AND m.cloud_private = 0"
+        }
+        for titleTerm in query.titleFilters {
+            binds.append("%\(titleTerm)%")
+            sql += " AND m.title LIKE ?\(binds.count) COLLATE NOCASE"
+        }
+        for pathTerm in query.pathFilters {
+            binds.append("%\(pathTerm)%")
+            sql += " AND m.relative_path LIKE ?\(binds.count) COLLATE NOCASE"
+        }
+        for ext in query.fileExtensions {
+            let cleanExt = ext.hasPrefix(".") ? String(ext.dropFirst()) : ext
+            binds.append("%.\(cleanExt)")
+            sql += " AND m.relative_path LIKE ?\(binds.count) COLLATE NOCASE"
+        }
+        if let after = query.afterDateISO {
+            binds.append(after)
+            sql += " AND m.updated_utc >= ?\(binds.count)"
+        }
+        if let before = query.beforeDateISO {
+            binds.append(before + "T23:59:59Z")
+            sql += " AND m.updated_utc <= ?\(binds.count)"
+        }
+
+        sql += " ORDER BY m.updated_utc DESC LIMIT \(max(1, limit));"
+
+        guard let db else { throw VaultIndexError.sqliteFailure("Database closed") }
+        var stmt: OpaquePointer?
+        guard sqlite3_prepare_v2(db, sql, -1, &stmt, nil) == SQLITE_OK else {
+            throw VaultIndexError.sqliteFailure(String(cString: sqlite3_errmsg(db)))
+        }
+        defer { sqlite3_finalize(stmt) }
+
+        let transient = unsafeBitCast(-1, to: sqlite3_destructor_type.self)
+        for (idx, val) in binds.enumerated() {
+            sqlite3_bind_text(stmt, Int32(idx + 1), val, -1, transient)
+        }
+
+        var hits: [RetrievedPassageHit] = []
+        while sqlite3_step(stmt) == SQLITE_ROW {
+            guard let idC = sqlite3_column_text(stmt, 0),
+                  let titleC = sqlite3_column_text(stmt, 1),
+                  let pathC = sqlite3_column_text(stmt, 2),
+                  let updC = sqlite3_column_text(stmt, 3),
+                  let passC = sqlite3_column_text(stmt, 4),
+                  let uuid = UUID(uuidString: String(cString: idC)) else {
+                continue
+            }
+            let title = String(cString: titleC)
+            let path = String(cString: pathC)
+            let passage = String(cString: passC)
+
+            let combinedLower = "\(title) \(passage)".lowercased()
+            if query.excludedTerms.contains(where: { combinedLower.contains($0.lowercased()) }) {
+                continue
+            }
+
+            hits.append(
+                RetrievedPassageHit(
+                    noteID: uuid,
+                    title: title,
+                    relativePath: path,
+                    updatedUTC: String(cString: updC),
+                    passageText: passage
+                )
+            )
+        }
+        return hits
+    }
+
+    public static func isCloudOnlyStub(url: URL) -> Bool {
+        if url.lastPathComponent.hasSuffix(".icloud") {
+            return true
+        }
+        if let vals = try? url.resourceValues(forKeys: [.isUbiquitousItemKey, .ubiquitousItemDownloadingStatusKey]),
+           vals.isUbiquitousItem == true,
+           let status = vals.ubiquitousItemDownloadingStatus,
+           status != .current {
+            return true
+        }
+        var st = stat()
+        if lstat(url.path, &st) == 0 {
+            let sfDataless: UInt32 = 0x4000_0000
+            if (st.st_flags & sfDataless) != 0 {
+                return true
+            }
+        }
+        return false
+    }
+
+    private static func bootstrapSchema(on handle: OpaquePointer) throws {
+        let schemaSQL = """
+        CREATE TABLE IF NOT EXISTS notes_meta (
+            note_id TEXT PRIMARY KEY,
+            relative_path TEXT NOT NULL,
+            folder_path TEXT NOT NULL,
+            title TEXT NOT NULL,
+            updated_utc TEXT NOT NULL,
+            file_size INTEGER NOT NULL,
+            mtime_epoch INTEGER NOT NULL,
+            body_sha256 TEXT NOT NULL,
+            revision TEXT NOT NULL,
+            pinned INTEGER NOT NULL,
+            cloud_private INTEGER NOT NULL,
+            reference_count INTEGER NOT NULL
+        );
+        CREATE VIRTUAL TABLE IF NOT EXISTS passages_fts_unicode USING fts5(
+            note_id UNINDEXED,
+            title,
+            relative_path,
+            passage_text,
+            tokenize = 'unicode61'
+        );
+        CREATE VIRTUAL TABLE IF NOT EXISTS passages_fts_trigram USING fts5(
+            note_id UNINDEXED,
+            title,
+            relative_path,
+            passage_text,
+            tokenize = 'trigram'
+        );
+        """
+        var errMsg: UnsafeMutablePointer<CChar>?
+        if sqlite3_exec(handle, schemaSQL, nil, nil, &errMsg) != SQLITE_OK {
+            let msg = errMsg.map { String(cString: $0) } ?? "schema bootstrap failed"
+            sqlite3_free(errMsg)
+            sqlite3_close(handle)
+            throw VaultIndexError.sqliteFailure(msg)
+        }
+    }
+
+    private func upsertNoteAndPassages(record: IndexedNoteRecord, body: String) throws {
+        try execRaw("BEGIN IMMEDIATE TRANSACTION;")
+        do {
+            let idStr = record.noteID.uuidString
+            try execParameterized("DELETE FROM passages_fts_unicode WHERE note_id = ?1;", binds: [idStr])
+            try execParameterized("DELETE FROM passages_fts_trigram WHERE note_id = ?1;", binds: [idStr])
+            try execParameterized("DELETE FROM notes_meta WHERE note_id = ?1 OR relative_path = ?2;", binds: [idStr, record.relativePath])
+
+            guard let db else { throw VaultIndexError.sqliteFailure("Closed") }
+            let metaSQL = """
+            INSERT INTO notes_meta (
+                note_id, relative_path, folder_path, title, updated_utc,
+                file_size, mtime_epoch, body_sha256, revision, pinned, cloud_private, reference_count
+            ) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12);
+            """
+            var stmt: OpaquePointer?
+            guard sqlite3_prepare_v2(db, metaSQL, -1, &stmt, nil) == SQLITE_OK else {
+                throw VaultIndexError.sqliteFailure(String(cString: sqlite3_errmsg(db)))
+            }
+            defer { sqlite3_finalize(stmt) }
+            let transient = unsafeBitCast(-1, to: sqlite3_destructor_type.self)
+            sqlite3_bind_text(stmt, 1, idStr, -1, transient)
+            sqlite3_bind_text(stmt, 2, record.relativePath, -1, transient)
+            sqlite3_bind_text(stmt, 3, record.folderPath, -1, transient)
+            sqlite3_bind_text(stmt, 4, record.title, -1, transient)
+            sqlite3_bind_text(stmt, 5, record.updatedUTC, -1, transient)
+            sqlite3_bind_int64(stmt, 6, record.fileSize)
+            sqlite3_bind_int64(stmt, 7, record.mtimeEpoch)
+            sqlite3_bind_text(stmt, 8, record.bodySHA256, -1, transient)
+            sqlite3_bind_text(stmt, 9, record.revision, -1, transient)
+            sqlite3_bind_int(stmt, 10, record.pinned ? 1 : 0)
+            sqlite3_bind_int(stmt, 11, record.cloudPrivate ? 1 : 0)
+            sqlite3_bind_int(stmt, 12, Int32(record.referenceCount))
+            guard sqlite3_step(stmt) == SQLITE_DONE else {
+                throw VaultIndexError.sqliteFailure(String(cString: sqlite3_errmsg(db)))
+            }
+
+            let chunks = Self.chunkIntoPassages(body)
+            for chunk in chunks {
+                try execParameterized(
+                    "INSERT INTO passages_fts_unicode (note_id, title, relative_path, passage_text) VALUES (?1, ?2, ?3, ?4);",
+                    binds: [idStr, record.title, record.relativePath, chunk]
+                )
+                try execParameterized(
+                    "INSERT INTO passages_fts_trigram (note_id, title, relative_path, passage_text) VALUES (?1, ?2, ?3, ?4);",
+                    binds: [idStr, record.title, record.relativePath, chunk]
+                )
+            }
+            try execRaw("COMMIT;")
+        } catch {
+            try? execRaw("ROLLBACK;")
+            throw error
+        }
+    }
+
+    private func fetchAllRecordsByPath() throws -> [String: IndexedNoteRecord] {
+        guard let db else { throw VaultIndexError.sqliteFailure("Closed") }
+        let sql = """
+        SELECT note_id, relative_path, folder_path, title, updated_utc,
+               file_size, mtime_epoch, body_sha256, revision, pinned, cloud_private, reference_count
+        FROM notes_meta;
+        """
+        var stmt: OpaquePointer?
+        guard sqlite3_prepare_v2(db, sql, -1, &stmt, nil) == SQLITE_OK else {
+            throw VaultIndexError.sqliteFailure(String(cString: sqlite3_errmsg(db)))
+        }
+        defer { sqlite3_finalize(stmt) }
+
+        var out: [String: IndexedNoteRecord] = [:]
+        while sqlite3_step(stmt) == SQLITE_ROW {
+            guard let idC = sqlite3_column_text(stmt, 0),
+                  let pathC = sqlite3_column_text(stmt, 1),
+                  let folderC = sqlite3_column_text(stmt, 2),
+                  let titleC = sqlite3_column_text(stmt, 3),
+                  let updC = sqlite3_column_text(stmt, 4),
+                  let shaC = sqlite3_column_text(stmt, 7),
+                  let revC = sqlite3_column_text(stmt, 8),
+                  let uuid = UUID(uuidString: String(cString: idC)) else {
+                continue
+            }
+            let rel = String(cString: pathC)
+            out[rel] = IndexedNoteRecord(
+                noteID: uuid,
+                relativePath: rel,
+                folderPath: String(cString: folderC),
+                title: String(cString: titleC),
+                updatedUTC: String(cString: updC),
+                fileSize: sqlite3_column_int64(stmt, 5),
+                mtimeEpoch: sqlite3_column_int64(stmt, 6),
+                bodySHA256: String(cString: shaC),
+                revision: String(cString: revC),
+                pinned: sqlite3_column_int(stmt, 9) != 0,
+                cloudPrivate: sqlite3_column_int(stmt, 10) != 0,
+                referenceCount: Int(sqlite3_column_int(stmt, 11))
+            )
+        }
+        return out
+    }
+
+    private func execRaw(_ sql: String) throws {
+        guard let db else { throw VaultIndexError.sqliteFailure("Closed") }
+        var errMsg: UnsafeMutablePointer<CChar>?
+        if sqlite3_exec(db, sql, nil, nil, &errMsg) != SQLITE_OK {
+            let msg = errMsg.map { String(cString: $0) } ?? "exec failed"
+            sqlite3_free(errMsg)
+            throw VaultIndexError.sqliteFailure(msg)
+        }
+    }
+
+    private func execParameterized(_ sql: String, binds: [String]) throws {
+        guard let db else { throw VaultIndexError.sqliteFailure("Closed") }
+        var stmt: OpaquePointer?
+        guard sqlite3_prepare_v2(db, sql, -1, &stmt, nil) == SQLITE_OK else {
+            throw VaultIndexError.sqliteFailure(String(cString: sqlite3_errmsg(db)))
+        }
+        defer { sqlite3_finalize(stmt) }
+        let transient = unsafeBitCast(-1, to: sqlite3_destructor_type.self)
+        for (idx, val) in binds.enumerated() {
+            sqlite3_bind_text(stmt, Int32(idx + 1), val, -1, transient)
+        }
+        guard sqlite3_step(stmt) == SQLITE_DONE else {
+            throw VaultIndexError.sqliteFailure(String(cString: sqlite3_errmsg(db)))
+        }
+    }
+
+    private static func chunkIntoPassages(_ body: String, targetCharacters: Int = 1200) -> [String] {
+        let trimmed = body.trimmingCharacters(in: .whitespacesAndNewlines)
+        if trimmed.isEmpty { return [""] }
+        let paragraphs = trimmed.components(separatedBy: "\n\n")
+        var chunks: [String] = []
+        var current = ""
+        for para in paragraphs {
+            if current.isEmpty {
+                current = para
+            } else if current.count + para.count + 2 <= targetCharacters {
+                current += "\n\n" + para
+            } else {
+                chunks.append(current)
+                current = para
+            }
+        }
+        if !current.isEmpty {
+            chunks.append(current)
+        }
+        return chunks
+    }
+
+    private static func inferTitle(from body: String, fallbackFilename: String) -> String {
+        for line in body.split(separator: "\n") {
+            let trimmed = line.trimmingCharacters(in: .whitespaces)
+            if trimmed.hasPrefix("# ") {
+                let candidate = String(trimmed.dropFirst(2)).trimmingCharacters(in: .whitespaces)
+                if !candidate.isEmpty { return candidate }
+            }
+        }
+        return fallbackFilename
+    }
+
+    private static func containsCJK(_ text: String) -> Bool {
+        for scalar in text.unicodeScalars {
+            let v = scalar.value
+            if (0x4E00...0x9FFF).contains(v) ||
+               (0x3040...0x30FF).contains(v) ||
+               (0xAC00...0xD7AF).contains(v) {
+                return true
+            }
+        }
+        return false
+    }
+}
