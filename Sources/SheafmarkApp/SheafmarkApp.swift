@@ -34,6 +34,14 @@ enum InspectorInstructionScope: String, CaseIterable, Identifiable {
     case chat = "Chat"
 
     var id: String { rawValue }
+
+    var persistenceLayer: ScopedInstructionLayer {
+        switch self {
+        case .pinned: return .pinned
+        case .project: return .project
+        case .chat: return .chat
+        }
+    }
 }
 
 enum ProviderPickerOption: String, CaseIterable, Identifiable {
@@ -109,7 +117,7 @@ struct SheafmarkApp: App {
                 .disabled(workspaceState.paneVisibility.isInspectorVisible && !workspaceState.paneVisibility.canFold(.inspector))
 
                 Button("Expand All Workspace Panes") {
-                    workspaceState.paneVisibility.expandAll()
+                    workspaceState.expandAllWorkspacePanes()
                 }
                 .keyboardShortcut("0", modifiers: [.command, .option])
                 .disabled(workspaceState.paneVisibility.visibleCount == 3)
@@ -158,8 +166,10 @@ final class WorkspaceViewModel {
     // Vault & Container Roots
     var vaultRootURL: URL
     private let containerRootURL: URL
+    private let settingsStore = WorkspaceSettingsStore()
+    private var activeSecurityScopedVaultURL: URL?
 
-    // Core Actors (Milestones M1–M5A)
+    // Core Actors (Milestones M1–M5K)
     private var vaultActor: VaultActor
     private var vaultIndexActor: VaultIndexActor?
     private var deepResearchActor: DeepResearchActor?
@@ -167,13 +177,14 @@ final class WorkspaceViewModel {
     private let catalogClassifier = CatalogClassifierActor()
     private let providerTransport = ProviderTransportActor()
     private let attachmentCoordinator = AttachmentBookmarkCoordinator()
-    private let apiKeyRegistry = APIKeyProfileRegistryActor()
+    private let apiKeyRegistry: APIKeyProfileRegistryActor
     private let diagnosticsLogger = RedactedDiagnosticsLoggerActor(emitToUnifiedOSLog: false)
     private var folderMonitor: VaultFolderMonitor?
     private var appActivationObserver: NSObjectProtocol?
     private var activeSendTask: Task<Void, Never>?
     private var isScanningVault: Bool = false
     private var pendingAutoLearnRescan: Bool = false
+    private var isLoadingScopedState: Bool = false
 
     // Navigation & Workspace State
     var projectFolders: [String] = [
@@ -196,9 +207,12 @@ final class WorkspaceViewModel {
     var activeReferenceURLs: [String] = []
     var attachedItemDescriptions: [String] = []
     var inspectorScope: InspectorInstructionScope = .project
-    var scopedInstructionText: String = "Write clearly, concisely, and respectfully in a neutral, objective tone with short paragraphs and active verbs."
+    var scopedInstructionText: String = VaultInstructionPersistence.defaultNeutralInstructionText
+    var scopedInstructionRelativePath: String = VaultInstructionPersistence.projectFileRelativePath(forFolder: "Projects/Writing & Research/Essays")
+    var scopedInstructionSavedOnDisk: Bool = false
     var isWebGroundingEnabledViaURL: Bool = false
     var isCloudPrivateFolder: Bool = false
+    var inheritedCloudPrivateFromParent: Bool = false
     var isDeepResearchEnabled: Bool = false
     var activeClassificationScheme: ClassificationScheme = .lcc
 
@@ -243,22 +257,185 @@ final class WorkspaceViewModel {
             ?? FileManager.default.temporaryDirectory
         let containerDir = appSupport.appendingPathComponent("au.com.sheafmark.macos", isDirectory: true)
 
-        self.vaultRootURL = defaultVault
+        let persisted = settingsStore.loadPreferences()
+        self.modelPreferences = persisted.modelPreferences
+        self.apiKeyProfiles = persisted.apiKeyMetadataRows
+        self.consentedHostsList = persisted.consentedHosts
+        self.monthlyAUDCeiling = persisted.monthlyAUDCeiling
+        self.activeClassificationScheme = persisted.activeClassificationScheme
+        self.paneVisibility = persisted.paneVisibilityState
+        self.apiKeyRegistry = APIKeyProfileRegistryActor(restoredMetadataRows: persisted.apiKeyMetadataRows)
+
+        var resolvedVault = defaultVault
+        if let bookmarked = settingsStore.resolveVaultFolderBookmark() {
+            let startedAccess = bookmarked.isSecurityScoped ? bookmarked.url.startAccessingSecurityScopedResource() : false
+            var isDir: ObjCBool = false
+            if FileManager.default.fileExists(atPath: bookmarked.url.path, isDirectory: &isDir), isDir.boolValue {
+                resolvedVault = bookmarked.url
+                if startedAccess {
+                    self.activeSecurityScopedVaultURL = bookmarked.url
+                }
+            } else if startedAccess {
+                bookmarked.url.stopAccessingSecurityScopedResource()
+            }
+        }
+
+        self.vaultRootURL = resolvedVault
         self.containerRootURL = containerDir
-        self.vaultActor = VaultActor(vaultRootURL: defaultVault)
+        self.vaultActor = VaultActor(vaultRootURL: resolvedVault)
         self.egressGate = EgressGate(
             priceTable: Array(ModelPriceCatalog.baseline2026Dec09.rowsByModelID.values),
             explicitFreeModelAllowlist: ModelPriceCatalog.baseline2026Dec09.verifiedZeroCostModelIDs,
-            monthlyCeilingAUD: 20.0
+            monthlyCeilingAUD: persisted.monthlyAUDCeiling
         )
 
         let dbURL = containerDir.appendingPathComponent("Index/default-vault.sqlite")
         let ckptURL = containerDir.appendingPathComponent("ResearchCheckpoints", isDirectory: true)
-        self.vaultIndexActor = try? VaultIndexActor(vaultRootURL: defaultVault, databaseURL: dbURL)
-        self.deepResearchActor = try? DeepResearchActor(vaultRootURL: defaultVault, checkpointDirectoryURL: ckptURL)
+        self.vaultIndexActor = try? VaultIndexActor(vaultRootURL: resolvedVault, databaseURL: dbURL)
+        self.deepResearchActor = try? DeepResearchActor(vaultRootURL: resolvedVault, checkpointDirectoryURL: ckptURL)
+
+        let restoredHosts = persisted.consentedHosts
+        let gate = self.egressGate
+        if !restoredHosts.isEmpty {
+            Task {
+                for host in restoredHosts {
+                    await gate.grantConsent(forHost: host)
+                }
+            }
+        }
+
         startMonitoringVaultFolder()
         registerAppActivationObserver()
+        loadScopedInstructionAndPrivacyFromVault()
         scanVaultOnLifecycleEvent(reason: "launch", autoLearnMemories: true)
+    }
+
+    func persistPreferences() {
+        let snapshot = WorkspacePersistedPreferences(
+            modelPreferences: modelPreferences,
+            apiKeyMetadataRows: apiKeyProfiles,
+            consentedHosts: consentedHostsList.sorted(),
+            monthlyAUDCeiling: monthlyAUDCeiling,
+            activeClassificationScheme: activeClassificationScheme,
+            isNotesListVisible: paneVisibility.isNotesListVisible,
+            isConversationVisible: paneVisibility.isConversationVisible,
+            isInspectorVisible: paneVisibility.isInspectorVisible
+        )
+        settingsStore.savePreferences(snapshot)
+    }
+
+    func applyMonthlyAUDCeilingChange() {
+        persistPreferences()
+        let gate = egressGate
+        let newCeiling = monthlyAUDCeiling
+        Task {
+            await gate.updateMonthlyCeilingAUD(newCeiling)
+        }
+    }
+
+    func moveModelUp(_ modelID: String) {
+        modelPreferences.moveUp(modelID: modelID)
+        persistPreferences()
+    }
+
+    func moveModelDown(_ modelID: String) {
+        modelPreferences.moveDown(modelID: modelID)
+        persistPreferences()
+    }
+
+    func setWorkspacePaneVisible(_ visible: Bool, for pane: WorkspaceSpacePane) {
+        if paneVisibility.setVisible(visible, for: pane) {
+            persistPreferences()
+        }
+    }
+
+    func expandAllWorkspacePanes() {
+        paneVisibility.expandAll()
+        persistPreferences()
+    }
+
+    func loadScopedInstructionAndPrivacyFromVault() {
+        let vault = vaultActor
+        let scope = inspectorScope.persistenceLayer
+        let folder = selectedFolderPath
+        let noteRelPath = selectedNoteRecord?.relativePath
+
+        Task {
+            let state = await VaultInstructionPersistence.loadScopedState(
+                vault: vault,
+                scope: scope,
+                folderPath: folder,
+                selectedNoteRelativePath: noteRelPath
+            )
+            self.isLoadingScopedState = true
+            self.scopedInstructionText = state.instructionText
+            self.scopedInstructionRelativePath = state.targetRelativePath
+            self.scopedInstructionSavedOnDisk = state.hasSavedFile
+            self.isCloudPrivateFolder = state.isFolderCloudPrivate
+            self.inheritedCloudPrivateFromParent = state.inheritedCloudPrivateFromParent
+            self.isLoadingScopedState = false
+        }
+    }
+
+    func saveScopedInstructionToVault() {
+        let vault = vaultActor
+        let scope = inspectorScope.persistenceLayer
+        let folder = selectedFolderPath
+        let noteRelPath = selectedNoteRecord?.relativePath
+        let text = scopedInstructionText
+        let cloudPrivate = isCloudPrivateFolder
+
+        Task {
+            do {
+                let savedPath = try await VaultInstructionPersistence.saveScopedInstruction(
+                    vault: vault,
+                    scope: scope,
+                    folderPath: folder,
+                    selectedNoteRelativePath: noteRelPath,
+                    instructionText: text,
+                    isCloudPrivateFolder: cloudPrivate
+                )
+                self.scopedInstructionRelativePath = savedPath
+                self.scopedInstructionSavedOnDisk = true
+                self.statusBanner = "Saved \(scope.rawValue) instructions to '\(savedPath)'."
+                self.scanVaultOnLifecycleEvent(reason: "save_instructions", autoLearnMemories: true)
+            } catch {
+                self.statusBanner = "Could not save \(scope.rawValue) instructions: \(error)"
+            }
+        }
+    }
+
+    func setCloudPrivateFolder(_ newValue: Bool) {
+        guard !isLoadingScopedState else { return }
+        if inheritedCloudPrivateFromParent && !newValue {
+            statusBanner = "Cloud-Private is inherited from a parent folder's _project.md and remains sealed."
+            return
+        }
+        isCloudPrivateFolder = newValue
+        let vault = vaultActor
+        let folder = selectedFolderPath
+        let fallbackText = (inspectorScope == .project) ? scopedInstructionText : nil
+
+        Task {
+            do {
+                let savedPath = try await VaultInstructionPersistence.saveFolderCloudPrivate(
+                    vault: vault,
+                    folderPath: folder,
+                    isCloudPrivate: newValue,
+                    fallbackProjectInstructionText: fallbackText
+                )
+                self.statusBanner = newValue
+                    ? "Sealed folder as Cloud-Private in '\(savedPath)'."
+                    : "Cleared Cloud-Private flag in '\(savedPath)'."
+                if self.inspectorScope == .project {
+                    self.scopedInstructionRelativePath = savedPath
+                    self.scopedInstructionSavedOnDisk = true
+                }
+                self.scanVaultOnLifecycleEvent(reason: "cloud_private_toggle", autoLearnMemories: false)
+            } catch {
+                self.statusBanner = "Could not update Cloud-Private flag: \(error)"
+            }
+        }
     }
 
     private func startMonitoringVaultFolder() {
@@ -306,7 +483,9 @@ final class WorkspaceViewModel {
     }
 
     func toggleWorkspacePane(_ pane: WorkspaceSpacePane) {
-        _ = paneVisibility.toggle(pane)
+        if paneVisibility.toggle(pane) {
+            persistPreferences()
+        }
     }
 
     func requestFocusVaultSearch() {
@@ -422,6 +601,10 @@ final class WorkspaceViewModel {
         panel.prompt = "Select Vault Folder"
         guard panel.runModal() == .OK, let chosenURL = panel.url else { return }
 
+        activeSecurityScopedVaultURL?.stopAccessingSecurityScopedResource()
+        activeSecurityScopedVaultURL = nil
+        settingsStore.saveVaultFolderBookmark(for: chosenURL)
+
         vaultRootURL = chosenURL
         vaultActor = VaultActor(vaultRootURL: chosenURL)
         let dbURL = containerRootURL.appendingPathComponent("Index/\(UUID().uuidString).sqlite")
@@ -429,6 +612,8 @@ final class WorkspaceViewModel {
         vaultIndexActor = try? VaultIndexActor(vaultRootURL: chosenURL, databaseURL: dbURL)
         deepResearchActor = try? DeepResearchActor(vaultRootURL: chosenURL, checkpointDirectoryURL: ckptURL)
         startMonitoringVaultFolder()
+        loadScopedInstructionAndPrivacyFromVault()
+        persistPreferences()
         statusBanner = "Switched Vault folder to '\(chosenURL.lastPathComponent)'."
         scanVaultOnLifecycleEvent(reason: "switch_vault", autoLearnMemories: true)
     }
@@ -569,6 +754,7 @@ final class WorkspaceViewModel {
         Task {
             await gate.grantConsent(forHost: host)
             self.consentedHostsList = await gate.allConsentedHosts()
+            self.persistPreferences()
             self.statusBanner = "Granted outbound consent for \(host)."
             self.submitPromptPreview(userConfirmedCrisis: true, userConfirmedCost: false)
         }
@@ -651,16 +837,19 @@ final class WorkspaceViewModel {
                 }
             }
 
-            let cascade = CustomInstructionCascade(
-                pinnedFolderNotes: currentScope == .pinned
-                    ? [(filename: "pinned_instruction.md", note: ParsedVaultNote(frontmatter: NoteFrontmatter(pinned: true), body: currentInstruction))]
-                    : [],
-                projectChainParentToChild: currentScope == .project
-                    ? [(folderPath: currentFolder, projectNote: ParsedVaultNote(frontmatter: NoteFrontmatter(cloudPrivate: isCloudPrivate), body: currentInstruction))]
-                    : [],
-                conversationInstructions: currentScope == .chat ? currentInstruction : "",
+            let cascade = await VaultInstructionPersistence.buildLiveCascade(
+                vault: vault,
+                folderPath: currentFolder,
+                selectedNoteRelativePath: relPath,
+                activeEditorScope: currentScope.persistenceLayer,
+                activeEditorText: currentInstruction,
                 conversationIsCloudPrivate: isCloudPrivate
             )
+
+            if !isLocalOnDevice && cascade.effectiveIsCloudPrivate {
+                self.statusBanner = "Blocked: Cloud-Private folder policy (including inherited parent _project.md) prevents sending to external model '\(modelID)'."
+                return
+            }
 
             // 1. Local On-Device Path (`apple-foundation-on-device`, zero network, TN3193 compact budget).
             if isLocalOnDevice {
@@ -774,6 +963,7 @@ final class WorkspaceViewModel {
                 self.activeNoteBodyPreview = report.updatedNote.body
                 self.promptDraft = ""
                 self.consentedHostsList = await gate.allConsentedHosts()
+                self.persistPreferences()
                 let costNote = report.estimatedCostAUD > 0
                     ? String(format: " (est. AUD %.4f)", report.estimatedCostAUD)
                     : " (Free tier)"
@@ -946,6 +1136,7 @@ final class WorkspaceViewModel {
                     userDeclaredFreeTier: declaredFree
                 )
                 self.apiKeyProfiles = await registry.allProfiles()
+                self.persistPreferences()
                 self.newKeyNickname = ""
                 self.newKeySecretInput = ""
                 self.newKeyDeclaredFreeTier = false
@@ -961,6 +1152,7 @@ final class WorkspaceViewModel {
         Task {
             try? await registry.removeAPIKeyProfile(id: id)
             self.apiKeyProfiles = await registry.allProfiles()
+            self.persistPreferences()
         }
     }
 
@@ -969,6 +1161,7 @@ final class WorkspaceViewModel {
         Task {
             await gate.withdrawConsent(forHost: host)
             self.consentedHostsList.removeAll { $0 == host }
+            self.persistPreferences()
             self.statusBanner = "Withdrew outbound consent for \(host)."
         }
     }
@@ -1244,14 +1437,36 @@ struct SheafmarkMainWindowView: View {
                                             .stroke(Color(nsColor: .separatorColor), lineWidth: 1)
                                     )
                                     .accessibilityLabel("Natural Language Custom Instructions")
+
+                                HStack(spacing: 8) {
+                                    Text(viewModel.scopedInstructionSavedOnDisk
+                                        ? "Saved: \(viewModel.scopedInstructionRelativePath)"
+                                        : "Target: \(viewModel.scopedInstructionRelativePath)")
+                                        .font(.caption2)
+                                        .foregroundStyle(.secondary)
+                                        .lineLimit(1)
+                                        .truncationMode(.middle)
+                                    Spacer()
+                                    Button("Save Instructions") {
+                                        viewModel.saveScopedInstructionToVault()
+                                    }
+                                    .frame(minHeight: 28)
+                                    .accessibilityLabel("Save Scoped Instructions to Vault")
+                                }
                             }
 
                             Divider()
 
                             VStack(alignment: .leading, spacing: 4) {
-                                Toggle("Cloud-Private Folder", isOn: $viewModel.isCloudPrivateFolder)
-                                    .accessibilityLabel("Seal Folder as Cloud-Private")
-                                Text("Cloud-Private folders remain strictly on this Mac and never enter EgressGate.")
+                                Toggle("Cloud-Private Folder", isOn: Binding(
+                                    get: { viewModel.isCloudPrivateFolder },
+                                    set: { viewModel.setCloudPrivateFolder($0) }
+                                ))
+                                .disabled(viewModel.inheritedCloudPrivateFromParent)
+                                .accessibilityLabel("Seal Folder as Cloud-Private")
+                                Text(viewModel.inheritedCloudPrivateFromParent
+                                    ? "Inherited from a parent folder's _project.md — remains strictly on this Mac and never enters EgressGate."
+                                    : "Cloud-Private folders are saved in _project.md, remain strictly on this Mac, and never enter EgressGate.")
                                     .font(.caption)
                                     .foregroundStyle(.secondary)
                                     .fixedSize(horizontal: false, vertical: true)
@@ -1331,7 +1546,7 @@ struct SheafmarkMainWindowView: View {
                 ToolbarItemGroup(placement: .automatic) {
                     Toggle(isOn: Binding(
                         get: { viewModel.paneVisibility.isNotesListVisible },
-                        set: { _ = viewModel.paneVisibility.setVisible($0, for: .notesList) }
+                        set: { viewModel.setWorkspacePaneVisible($0, for: .notesList) }
                     )) {
                         Label("Notes & Search", systemImage: "list.bullet.rectangle")
                     }
@@ -1342,7 +1557,7 @@ struct SheafmarkMainWindowView: View {
 
                     Toggle(isOn: Binding(
                         get: { viewModel.paneVisibility.isConversationVisible },
-                        set: { _ = viewModel.paneVisibility.setVisible($0, for: .conversation) }
+                        set: { viewModel.setWorkspacePaneVisible($0, for: .conversation) }
                     )) {
                         Label("Conversation", systemImage: "text.bubble")
                     }
@@ -1353,7 +1568,7 @@ struct SheafmarkMainWindowView: View {
 
                     Toggle(isOn: Binding(
                         get: { viewModel.paneVisibility.isInspectorVisible },
-                        set: { _ = viewModel.paneVisibility.setVisible($0, for: .inspector) }
+                        set: { viewModel.setWorkspacePaneVisible($0, for: .inspector) }
                     )) {
                         Label("Inspector", systemImage: "sidebar.right")
                     }
@@ -1363,6 +1578,18 @@ struct SheafmarkMainWindowView: View {
                     .accessibilityLabel(viewModel.paneVisibility.isInspectorVisible ? "Fold Inspector Pane" : "Expand Inspector Pane")
                 }
             }
+        }
+        .onChange(of: viewModel.inspectorScope) { _, _ in
+            viewModel.loadScopedInstructionAndPrivacyFromVault()
+        }
+        .onChange(of: viewModel.selectedFolderPath) { _, _ in
+            viewModel.loadScopedInstructionAndPrivacyFromVault()
+        }
+        .onChange(of: viewModel.selectedNoteRecord?.relativePath) { _, _ in
+            viewModel.loadScopedInstructionAndPrivacyFromVault()
+        }
+        .onChange(of: viewModel.activeClassificationScheme) { _, _ in
+            viewModel.persistPreferences()
         }
         .sheet(item: $viewModel.activeDocSheet) { sheet in
             VStack(alignment: .leading, spacing: 12) {
@@ -1701,11 +1928,11 @@ struct SheafmarkSettingsSheetView: View {
                                 Text(modelID)
                                 Spacer()
                                 Button("Move Up") {
-                                    viewModel.modelPreferences.moveUp(modelID: modelID)
+                                    viewModel.moveModelUp(modelID)
                                 }
                                 .frame(minHeight: 24)
                                 Button("Move Down") {
-                                    viewModel.modelPreferences.moveDown(modelID: modelID)
+                                    viewModel.moveModelDown(modelID)
                                 }
                                 .frame(minHeight: 24)
                             }
@@ -1772,6 +1999,9 @@ struct SheafmarkSettingsSheetView: View {
                         in: 5...500,
                         step: 5
                     )
+                    .onChange(of: viewModel.monthlyAUDCeiling) { _, _ in
+                        viewModel.applyMonthlyAUDCeilingChange()
+                    }
 
                     Section("Outbound Host Permissions (Guideline 5.1.2(i))") {
                         if viewModel.consentedHostsList.isEmpty {

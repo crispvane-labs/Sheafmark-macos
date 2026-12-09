@@ -215,4 +215,140 @@ final class SheafmarkM5FormattingAndAutoLearnTests: XCTestCase {
         let hosts = await gate.allConsentedHosts()
         XCTAssertEqual(hosts, ["api.anthropic.com"])
     }
+
+    func testWorkspaceSettingsStoreRoundTripsPreferencesAndVaultBookmarkWithoutSecrets() throws {
+        let suiteName = "au.com.sheafmark.tests.\(UUID().uuidString)"
+        guard let defaults = UserDefaults(suiteName: suiteName) else {
+            XCTFail("Expected isolated UserDefaults suite")
+            return
+        }
+        defer { defaults.removePersistentDomain(forName: suiteName) }
+
+        let store = WorkspaceSettingsStore(userDefaults: defaults)
+        let metadataRow = APIKeyProfileRow(
+            id: UUID(),
+            nickname: "Work Gemini",
+            provider: .gemini,
+            userDeclaredFreeTier: false,
+            maskedKeySuffix: "••••9876",
+            verifiedModelIDs: ["gemini-pro-paid"],
+            createdUTC: "2026-12-10T00:00:00Z"
+        )
+        let prefs = WorkspacePersistedPreferences(
+            modelPreferences: ModelDropdownPreferences(
+                orderedModelIDs: ["gemini-flash-free-tier", "apple-foundation-on-device"]
+            ),
+            apiKeyMetadataRows: [metadataRow],
+            consentedHosts: ["generativelanguage.googleapis.com"],
+            monthlyAUDCeiling: 45.0,
+            activeClassificationScheme: .anzsrc2020CCBY4,
+            isNotesListVisible: false,
+            isConversationVisible: true,
+            isInspectorVisible: true
+        )
+        store.savePreferences(prefs)
+
+        let loaded = store.loadPreferences()
+        XCTAssertEqual(loaded, prefs)
+        XCTAssertEqual(loaded.paneVisibilityState.isNotesListVisible, false)
+        XCTAssertEqual(loaded.paneVisibilityState.isConversationVisible, true)
+        XCTAssertEqual(loaded.paneVisibilityState.isInspectorVisible, true)
+
+        // Confirm raw JSON persisted in UserDefaults contains masked suffix only and zero secret key fields.
+        let rawData = defaults.data(forKey: WorkspaceSettingsStore.preferencesDefaultsKey)
+        let rawJSON = rawData.flatMap { String(data: $0, encoding: .utf8) } ?? ""
+        XCTAssertTrue(rawJSON.contains("Work Gemini"))
+        XCTAssertFalse(rawJSON.contains("rawSecretKey"))
+
+        let tempVault = FileManager.default.temporaryDirectory
+            .appendingPathComponent("sheafmark-bookmark-test-\(UUID().uuidString)", isDirectory: true)
+        try FileManager.default.createDirectory(at: tempVault, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: tempVault) }
+
+        store.saveVaultFolderBookmark(for: tempVault)
+        let resolved = store.resolveVaultFolderBookmark()
+        XCTAssertNotNil(resolved)
+        XCTAssertEqual(resolved?.url.standardizedFileURL.path, tempVault.standardizedFileURL.path)
+    }
+
+    func testVaultInstructionPersistenceSavesPinnedProjectChatAndInheritsCloudPrivate() async throws {
+        let tempVault = FileManager.default.temporaryDirectory
+            .appendingPathComponent("sheafmark-instructions-test-\(UUID().uuidString)", isDirectory: true)
+        try FileManager.default.createDirectory(at: tempVault, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: tempVault) }
+
+        let vault = VaultActor(vaultRootURL: tempVault)
+
+        // 1. Save Pinned instructions.
+        let pinnedPath = try await VaultInstructionPersistence.saveScopedInstruction(
+            vault: vault,
+            scope: .pinned,
+            folderPath: "Projects/Confidential/Subfolder",
+            selectedNoteRelativePath: nil,
+            instructionText: "Always reply in concise bullet points.",
+            isCloudPrivateFolder: false
+        )
+        XCTAssertEqual(pinnedPath, "Custom Instructions/pinned_instructions.md")
+
+        // 2. Seal parent folder as Cloud-Private and save child project instructions.
+        let parentProjectPath = try await VaultInstructionPersistence.saveFolderCloudPrivate(
+            vault: vault,
+            folderPath: "Projects/Confidential",
+            isCloudPrivate: true,
+            fallbackProjectInstructionText: "Keep confidential client notes strictly offline."
+        )
+        XCTAssertEqual(parentProjectPath, "Projects/Confidential/_project.md")
+
+        let childProjectPath = try await VaultInstructionPersistence.saveScopedInstruction(
+            vault: vault,
+            scope: .project,
+            folderPath: "Projects/Confidential/Subfolder",
+            selectedNoteRelativePath: nil,
+            instructionText: "Focus on drafting the architecture summary.",
+            isCloudPrivateFolder: false
+        )
+        XCTAssertEqual(childProjectPath, "Projects/Confidential/Subfolder/_project.md")
+
+        // 3. Save Chat instructions tied to a specific note.
+        let chatPath = try await VaultInstructionPersistence.saveScopedInstruction(
+            vault: vault,
+            scope: .chat,
+            folderPath: "Projects/Confidential/Subfolder",
+            selectedNoteRelativePath: "Projects/Confidential/Subfolder/notes.md",
+            instructionText: "Compare pros and cons briefly.",
+            isCloudPrivateFolder: false
+        )
+        XCTAssertEqual(chatPath, "Projects/Confidential/Subfolder/notes_instructions.md")
+
+        // 4. Child folder inherits Cloud-Private from parent `_project.md`.
+        let childState = await VaultInstructionPersistence.loadScopedState(
+            vault: vault,
+            scope: .project,
+            folderPath: "Projects/Confidential/Subfolder",
+            selectedNoteRelativePath: "Projects/Confidential/Subfolder/notes.md"
+        )
+        XCTAssertTrue(childState.hasSavedFile)
+        XCTAssertEqual(childState.instructionText, "Focus on drafting the architecture summary.")
+        XCTAssertTrue(childState.isFolderCloudPrivate)
+        XCTAssertTrue(childState.inheritedCloudPrivateFromParent)
+
+        // 5. Live cascade reads all three persisted layers from disk and enforces Cloud-Private inheritance.
+        let cascade = await VaultInstructionPersistence.buildLiveCascade(
+            vault: vault,
+            folderPath: "Projects/Confidential/Subfolder",
+            selectedNoteRelativePath: "Projects/Confidential/Subfolder/notes.md"
+        )
+        XCTAssertEqual(cascade.activePinnedNotes.count, 1)
+        XCTAssertEqual(cascade.projectInstructionsParentToChild.count, 2)
+        XCTAssertEqual(cascade.conversationInstructions, "Compare pros and cons briefly.")
+        XCTAssertTrue(cascade.effectiveIsCloudPrivate)
+
+        // Cloud context assembly must still reject a Cloud-Private cascade.
+        XCTAssertThrowsError(try ContextAssembler.assemble(
+            mode: .cloudCacheStable(),
+            cascade: cascade,
+            retrievedPassages: [],
+            userPrompt: "Test prompt"
+        ))
+    }
 }

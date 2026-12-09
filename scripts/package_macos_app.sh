@@ -5,6 +5,7 @@ set -eu
 
 REPO_ROOT="$(CDPATH= cd -- "$(dirname -- "$0")/.." && pwd)"
 BUILD_SCRATCH="${SHEAFMARK_RELEASE_SCRATCH:-/tmp/sheafmark-release-build}"
+STAGE_SRC="${SHEAFMARK_RELEASE_STAGE:-/tmp/sheafmark-release-stage}/sheafmark"
 DIST_DIR="${SHEAFMARK_DIST_DIR:-$REPO_ROOT/dist}"
 APP_BUNDLE="$DIST_DIR/Sheafmark.app"
 SIGN_IDENTITY="${SHEAFMARK_CODESIGN_IDENTITY:--}"
@@ -15,12 +16,18 @@ ENTITLEMENTS_PLIST="$REPO_ROOT/Sources/SheafmarkApp/Resources/Sheafmark.entitlem
 PRIVACY_MANIFEST="$REPO_ROOT/Sources/SheafmarkApp/Resources/PrivacyInfo.xcprivacy"
 APP_ICON_ICNS="$REPO_ROOT/Sources/SheafmarkApp/Resources/AppIcon.icns"
 
-echo "[1/5] Compiling SheafmarkApp release binary out-of-tree..."
+echo "[1/5] Staging clean-path source snapshot and compiling SheafmarkApp release binary..."
+rm -rf "$STAGE_SRC"
+mkdir -p "$STAGE_SRC"
+cp -p "$REPO_ROOT/Package.swift" "$STAGE_SRC/Package.swift"
+cp -pR "$REPO_ROOT/Sources" "$STAGE_SRC/Sources"
+cp -pR "$REPO_ROOT/Tests" "$STAGE_SRC/Tests"
+
 swift build -c release --disable-sandbox \
-  --package-path "$REPO_ROOT" \
+  --package-path "$STAGE_SRC" \
   --scratch-path "$BUILD_SCRATCH"
 
-BIN_DIR="$(swift build -c release --disable-sandbox --show-bin-path --package-path "$REPO_ROOT" --scratch-path "$BUILD_SCRATCH")"
+BIN_DIR="$(swift build -c release --disable-sandbox --show-bin-path --package-path "$STAGE_SRC" --scratch-path "$BUILD_SCRATCH")"
 EXEC_PATH="$BIN_DIR/SheafmarkApp"
 RESOURCE_BUNDLE="$BIN_DIR/Sheafmark_SheafmarkApp.bundle"
 

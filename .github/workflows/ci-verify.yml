@@ -48,6 +48,10 @@ jobs:
         run: |
           sh scripts/package_macos_app.sh
 
+      - name: Run 7-point macOS app bundle & security smoke test
+        run: |
+          ./scripts/smoke_test_bundle.sh dist/Sheafmark.app
+
       - name: Archive staged app bundle and compute SHA-256 digest
         run: |
           ditto -c -k --sequesterRsrc --keepParent \

@@ -42,7 +42,7 @@ public struct TN3193TokenBudget: Sendable, Equatable {
     }
 }
 
-public enum ClassificationScheme: String, CaseIterable, Sendable {
+public enum ClassificationScheme: String, CaseIterable, Sendable, Codable {
     case lcc = "LCC"
     case decimal1876PD = "DECIMAL_1876_PD"
     case anzsrc2020CCBY4 = "ANZSRC_2020_CCBY4"
