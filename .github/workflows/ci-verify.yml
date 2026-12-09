@@ -30,7 +30,7 @@ jobs:
 
     steps:
       - name: Checkout repository (full history for zero-PII Git audit)
-        uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           fetch-depth: 0
           persist-credentials: false
@@ -57,12 +57,12 @@ jobs:
 
       - name: Generate SLSA Build Provenance attestation
         if: github.event_name == 'push' && github.event.repository.private == false
-        uses: actions/attest-build-provenance@00014ed6ed5efc5b1ab7f7f34a39eb55d41aa4f8 # v3.1.0
+        uses: actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8 # v4.2.2
         with:
           subject-path: ${{ runner.temp }}/Sheafmark-macos-unsigned.zip
 
       - name: Upload unsigned RC bundle, SHA-256, and CycloneDX SBOM
-        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: sheafmark-macos-rc-${{ github.sha }}
           path: |
