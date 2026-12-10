@@ -44,7 +44,8 @@ jobs:
 
       - name: Build, stage, and verify local sandboxed macOS bundle & RC audit
         env:
-          SHEAFMARK_RELEASE_SCRATCH: ${{ runner.temp }}/sheafmark-release-build
+          SHEAFMARK_RELEASE_SCRATCH: /tmp/sheafmark-release-build
+          SHEAFMARK_RELEASE_STAGE: /tmp/sheafmark-release-stage
         run: |
           sh scripts/package_macos_app.sh
 
