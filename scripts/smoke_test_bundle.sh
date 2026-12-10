@@ -14,7 +14,12 @@ APP_BUNDLE="${1:-$REPO_ROOT/dist/Sheafmark.app}"
 EXEC_BIN="$APP_BUNDLE/Contents/MacOS/SheafmarkApp"
 INFO_PLIST="$APP_BUNDLE/Contents/Info.plist"
 PRIVACY_MANIFEST="$APP_BUNDLE/Contents/Resources/PrivacyInfo.xcprivacy"
-RES_BUNDLE="$APP_BUNDLE/Contents/Resources/Sheafmark_SheafmarkApp.bundle/Contents/Resources"
+RES_BUNDLE_ROOT="$APP_BUNDLE/Contents/Resources/Sheafmark_SheafmarkApp.bundle"
+if [[ -d "$RES_BUNDLE_ROOT/Contents/Resources" ]]; then
+    RES_BUNDLE="$RES_BUNDLE_ROOT/Contents/Resources"
+else
+    RES_BUNDLE="$RES_BUNDLE_ROOT"
+fi
 
 if [[ ! -d "$APP_BUNDLE" || ! -x "$EXEC_BIN" ]]; then
     echo "ERROR: Sheafmark.app executable not found at $EXEC_BIN" >&2
