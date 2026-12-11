@@ -18,6 +18,9 @@ public struct MemoryCatalogRow: Sendable, Equatable {
     public let referenceCount: Int
     public let bodySHA256: String
     public let revision: String
+    public let resolvedContextTier: MemoryContextFallbackTier
+    public let sentenceMemories: [SentenceMemoryUnit]
+    public let analysisOrigin: MemoryAnalysisOrigin
 
     public init(
         noteID: UUID,
@@ -30,7 +33,10 @@ public struct MemoryCatalogRow: Sendable, Equatable {
         relativePath: String,
         referenceCount: Int,
         bodySHA256: String,
-        revision: String
+        revision: String,
+        resolvedContextTier: MemoryContextFallbackTier = .encapsulatedParagraph,
+        sentenceMemories: [SentenceMemoryUnit] = [],
+        analysisOrigin: MemoryAnalysisOrigin = .localOnDeviceSentenceFirst
     ) {
         self.noteID = noteID
         self.updatedUTC = updatedUTC
@@ -43,14 +49,36 @@ public struct MemoryCatalogRow: Sendable, Equatable {
         self.referenceCount = referenceCount
         self.bodySHA256 = bodySHA256
         self.revision = revision
+        self.resolvedContextTier = resolvedContextTier
+        self.sentenceMemories = sentenceMemories
+        self.analysisOrigin = analysisOrigin
     }
 }
 
 /// Validates subject codes against bundled commercial-safe tables (`LCC`, `DECIMAL_1876_PD`, `ANZSRC_2020_CCBY4`)
-/// and exports disposable Markdown (`ai_memories_index.md`) or optional RFC 4180 CSV (`ai_memories_catalog.csv`) overviews.
+/// and exports disposable Markdown (`ai_memories_index.md`) or optional RFC 4180 CSV (`ai_memories_catalog.csv`
+/// & sentence-level `ai_memories_sentences.csv`) overviews.
 public enum MemoryCatalogExporter {
     public static let derivedMarkdownIndexRelativePath = "AI memories/ai_memories_index.md"
     public static let derivedCatalogCSVRelativePath = "AI memories/ai_memories_catalog.csv"
+    public static let derivedSentenceCSVRelativePath = "AI memories/ai_memories_sentences.csv"
+
+    public static let sentenceCSVHeader = [
+        "sentence_id",
+        "note_id",
+        "updated_utc",
+        "classification_system",
+        "classification_code",
+        "classification_group",
+        "resolved_context_tier",
+        "paragraph_index",
+        "sentence_index",
+        "sentence_text",
+        "encapsulated_paragraph_excerpt",
+        "analysis_origin",
+        "relative_path",
+        "tags_labels"
+    ].joined(separator: ",")
 
     public static let csvHeader = [
         "note_id",
@@ -212,13 +240,48 @@ public enum MemoryCatalogExporter {
         return lines.joined(separator: "\r\n") + "\r\n"
     }
 
-    /// Renders a disposable, regenerable Markdown overview (`AI memories/ai_memories_index.md`) sorted newest-first.
+    /// Renders strict RFC 4180 UTF-8 sentence-level CSV grouped & sorted by Catalogue Scheme code ascending
+    /// (`UNCLASSIFIED` last), then newest `updated_utc` descending, paragraph index, and sentence index.
+    public static func renderSentenceCSV(units: [SentenceMemoryUnit], scheme: ClassificationScheme) -> String {
+        let groups = SentenceContextExtractor.groupAndSort(units: units, scheme: scheme)
+        var lines: [String] = [sentenceCSVHeader]
+
+        for group in groups {
+            for unit in group.units {
+                let fields: [String] = [
+                    unit.id,
+                    unit.noteID.uuidString,
+                    unit.updatedUTC,
+                    unit.classification.scheme.rawValue,
+                    unit.classification.code,
+                    FilenameSanitizer.escapeCSVFormulaCell(unit.classification.groupHeading),
+                    unit.resolvedContextTier.rawValue,
+                    String(unit.paragraphIndex + 1),
+                    String(unit.sentenceIndex + 1),
+                    FilenameSanitizer.escapeCSVFormulaCell(unit.sentenceText),
+                    FilenameSanitizer.escapeCSVFormulaCell(unit.encapsulatedParagraphExcerpt),
+                    FilenameSanitizer.escapeCSVFormulaCell(unit.analysisOrigin.displayLabel),
+                    FilenameSanitizer.escapeCSVFormulaCell(unit.relativePath),
+                    FilenameSanitizer.escapeCSVFormulaCell(unit.tags.joined(separator: ";"))
+                ]
+                lines.append(fields.map(rfc4180Quote).joined(separator: ","))
+            }
+        }
+        return lines.joined(separator: "\r\n") + "\r\n"
+    }
+
+    /// Renders a disposable, regenerable Markdown overview (`AI memories/ai_memories_index.md`) organized first
+    /// into sentence-level categorised/grouped/sorted AI memories (Tier 1 -> Tier 2 -> Tier 3 -> Tier 4 hierarchy)
+    /// followed by the note-level catalogue summary table.
     public static func renderMarkdownIndex(rows: [MemoryCatalogRow], scheme: ClassificationScheme) -> String {
         let sorted = rows.sorted { $0.updatedUTC > $1.updatedUTC }
+        let allSentenceUnits = sorted.flatMap(\.sentenceMemories)
+        let groupedSentences = SentenceContextExtractor.groupAndSort(units: allSentenceUnits, scheme: scheme)
+
         var lines: [String] = [
             "# AI Memories Overview",
             "",
-            "> Disposable, auto-generated Markdown index of your canonical `.md` memory notes (Scheme: `\(scheme.rawValue)`, Total: \(sorted.count)). Edit or add your `.md` files anywhere in your Vault Finder folder; this overview regenerates automatically.",
+            "> Disposable, auto-generated Markdown index of your canonical `.md` memory notes (Catalogue Scheme: `\(scheme.rawValue)`, Notes: \(sorted.count), Sentence Memories: \(allSentenceUnits.count)). Analysis starts at the **sentence level** using the 4-tier context ladder: **Tier 1 Encapsulated Paragraph** -> **Tier 2 Surrounding Paragraphs** -> **Tier 3 Entire Note** -> **Tier 4 Entire Dataset**.",
             ""
         ]
 
@@ -228,8 +291,37 @@ public enum MemoryCatalogExporter {
             return lines.joined(separator: "\n")
         }
 
-        lines.append("| Updated (UTC) | Code | Title | Path | Tags | Summary |")
-        lines.append("| :--- | :--- | :--- | :--- | :--- | :--- |")
+        if !groupedSentences.isEmpty {
+            lines.append("## Categorised & Grouped Sentence-Level AI Memories (`\(scheme.rawValue)`)")
+            lines.append("")
+            for group in groupedSentences {
+                let headingTitle = group.groupHeading.isEmpty
+                    ? group.code
+                    : "\(group.code) — \(group.groupHeading)"
+                lines.append("### \(headingTitle) (\(group.units.count))")
+                lines.append("")
+                lines.append("| Coord | Context Tier | Origin | Source Note | Sentence Memory | Tags |")
+                lines.append("| :--- | :--- | :--- | :--- | :--- | :--- |")
+                for unit in group.units {
+                    let tagsText = unit.tags.isEmpty ? "—" : unit.tags.map { "#\($0)" }.joined(separator: " ")
+                    let cols = [
+                        unit.coordinateLabel,
+                        unit.resolvedContextTier.displayLabel,
+                        unit.analysisOrigin.displayLabel,
+                        unit.noteTitle,
+                        unit.sentenceText,
+                        tagsText
+                    ].map(escapeMarkdownTableCell)
+                    lines.append("| " + cols.joined(separator: " | ") + " |")
+                }
+                lines.append("")
+            }
+        }
+
+        lines.append("## Note-Level Catalogue Summary")
+        lines.append("")
+        lines.append("| Updated (UTC) | Code | Context Tier | Sentences | Title | Path | Tags | Summary |")
+        lines.append("| :--- | :--- | :--- | :--- | :--- | :--- | :--- | :--- |")
         for row in sorted {
             let codeLabel = row.classification.groupHeading.isEmpty
                 ? row.classification.code
@@ -238,6 +330,8 @@ public enum MemoryCatalogExporter {
             let cols = [
                 row.updatedUTC,
                 codeLabel,
+                row.resolvedContextTier.displayLabel,
+                String(row.sentenceMemories.count),
                 row.title,
                 row.relativePath,
                 tagsText,
@@ -278,6 +372,27 @@ public enum MemoryCatalogExporter {
         let tempURL = folderURL.appendingPathComponent(".tmp-\(UUID().uuidString).csv", isDirectory: false)
 
         let payload = renderCSV(rows: rows)
+        try Data(payload.utf8).write(to: tempURL, options: .atomic)
+        if FileManager.default.fileExists(atPath: targetURL.path) {
+            _ = try FileManager.default.replaceItemAt(targetURL, withItemAt: tempURL)
+        } else {
+            try FileManager.default.moveItem(at: tempURL, to: targetURL)
+        }
+        return targetURL
+    }
+
+    /// Writes optional disposable sentence-level `AI memories/ai_memories_sentences.csv` atomically inside the vault folder.
+    public static func exportDerivedSentenceMemoriesCSV(
+        units: [SentenceMemoryUnit],
+        scheme: ClassificationScheme,
+        toVaultRoot vaultRootURL: URL
+    ) throws -> URL {
+        let folderURL = vaultRootURL.appendingPathComponent("AI memories", isDirectory: true)
+        try FileManager.default.createDirectory(at: folderURL, withIntermediateDirectories: true)
+        let targetURL = folderURL.appendingPathComponent("ai_memories_sentences.csv", isDirectory: false)
+        let tempURL = folderURL.appendingPathComponent(".tmp-\(UUID().uuidString)-sentences.csv", isDirectory: false)
+
+        let payload = renderSentenceCSV(units: units, scheme: scheme)
         try Data(payload.utf8).write(to: tempURL, options: .atomic)
         if FileManager.default.fileExists(atPath: targetURL.path) {
             _ = try FileManager.default.replaceItemAt(targetURL, withItemAt: tempURL)

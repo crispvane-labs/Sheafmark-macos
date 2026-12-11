@@ -243,48 +243,197 @@ public actor CatalogClassifierActor {
         return Array(sorted.prefix(maxCandidateCodeChoices)).map { ($0.code, $0.heading) }
     }
 
-    /// Classifies a single indexed note and returns a validated `MemoryCatalogRow` (hallucinated codes become `UNCLASSIFIED`).
+    /// Classifies a single indexed note starting at the **sentence level** using the strict 4-tier context ladder:
+    /// Tier 1 (Encapsulated Paragraph) -> Tier 2 (Surrounding Paragraphs) -> Tier 3 (Entirety of Note) -> Tier 4 (Entire Dataset).
+    /// Hallucinated codes always become `UNCLASSIFIED`.
     public func classifyNote(
         record: IndexedNoteRecord,
         body: String,
         scheme: ClassificationScheme,
         backend: CatalogClassificationBackend = .localOnDeviceOrLexical,
-        egressGate: EgressGate? = nil
+        egressGate: EgressGate? = nil,
+        datasetContext: DatasetKnowledgeBaseContext = DatasetKnowledgeBaseContext()
     ) async throws -> MemoryCatalogRow {
         let sample = Self.sampleNoteForClassification(title: record.title, body: body)
         let candidates = Self.prefilterTop20Candidates(scheme: scheme, sampledText: sample.sampledPromptText)
+        let allSchemeCandidates = MemoryCatalogExporter.candidateCodes(for: scheme)
+        let sentenceWindows = SentenceContextExtractor.extractSentenceWindows(
+            title: record.title,
+            body: body,
+            noteContextSummary: sample.sampledPromptText,
+            datasetContextSummary: datasetContext.corpusSummaryText
+        )
 
-        let validated: CatalogClassificationResult
-        if scheme == .none || candidates.isEmpty {
-            validated = CatalogClassificationResult(scheme: scheme, code: "UNCLASSIFIED", groupHeading: "")
+        let validatedNoteClassification: CatalogClassificationResult
+        let noteResolvedTier: MemoryContextFallbackTier
+        let sentenceUnits: [SentenceMemoryUnit]
+        let origin: MemoryAnalysisOrigin
+
+        if scheme == .none || allSchemeCandidates.isEmpty {
+            validatedNoteClassification = CatalogClassificationResult(scheme: scheme, code: "UNCLASSIFIED", groupHeading: "")
+            noteResolvedTier = .unresolved
+            origin = .localOnDeviceSentenceFirst
+            sentenceUnits = sentenceWindows.map { window in
+                SentenceMemoryUnit(
+                    id: "\(record.noteID.uuidString)-P\(window.paragraphIndex + 1)S\(window.sentenceIndex + 1)",
+                    noteID: record.noteID,
+                    noteTitle: record.title,
+                    relativePath: record.relativePath,
+                    updatedUTC: record.updatedUTC,
+                    paragraphIndex: window.paragraphIndex,
+                    sentenceIndex: window.sentenceIndex,
+                    sectionHeading: window.sectionHeading,
+                    sentenceText: window.sentenceText,
+                    encapsulatedParagraphExcerpt: SentenceContextExtractor.compactExcerpt(window.encapsulatedParagraph),
+                    classification: validatedNoteClassification,
+                    resolvedContextTier: .unresolved,
+                    analysisOrigin: origin,
+                    tags: window.inlineTags.isEmpty ? sample.extractedTags : window.inlineTags,
+                    affinityScore: 0
+                )
+            }
         } else {
             switch backend {
             case .localOnDeviceOrLexical:
-                let bestLocal = Self.pickBestLocalCode(candidates: candidates, sampledText: sample.sampledPromptText)
-                validated = MemoryCatalogExporter.validateClassification(scheme: scheme, candidateCode: bestLocal)
+                origin = .localOnDeviceSentenceFirst
+                sentenceUnits = Self.classifySentenceWindowsLocally(
+                    windows: sentenceWindows,
+                    record: record,
+                    sample: sample,
+                    scheme: scheme,
+                    allSchemeCandidates: allSchemeCandidates,
+                    datasetContext: datasetContext,
+                    origin: origin
+                )
+                (validatedNoteClassification, noteResolvedTier) = Self.aggregateNoteClassification(
+                    from: sentenceUnits,
+                    fallbackSampleText: sample.sampledPromptText,
+                    fallbackCandidates: candidates,
+                    scheme: scheme,
+                    record: record,
+                    datasetContext: datasetContext
+                )
 
             case .optInCloudViaEgressGate(let host, let modelID, let responder):
-                // Cloud-Private notes must NEVER enter cloud classification; classify locally or leave UNCLASSIFIED without network I/O.
+                // Cloud-Private notes must NEVER enter cloud classification; classify locally using the same 4-tier sentence ladder.
                 if record.cloudPrivate {
-                    let bestLocal = Self.pickBestLocalCode(candidates: candidates, sampledText: sample.sampledPromptText)
-                    validated = MemoryCatalogExporter.validateClassification(scheme: scheme, candidateCode: bestLocal)
+                    origin = .localOnDeviceSentenceFirst
+                    sentenceUnits = Self.classifySentenceWindowsLocally(
+                        windows: sentenceWindows,
+                        record: record,
+                        sample: sample,
+                        scheme: scheme,
+                        allSchemeCandidates: allSchemeCandidates,
+                        datasetContext: datasetContext,
+                        origin: origin
+                    )
+                    (validatedNoteClassification, noteResolvedTier) = Self.aggregateNoteClassification(
+                        from: sentenceUnits,
+                        fallbackSampleText: sample.sampledPromptText,
+                        fallbackCandidates: candidates,
+                        scheme: scheme,
+                        record: record,
+                        datasetContext: datasetContext
+                    )
                 } else {
                     guard let gate = egressGate else {
                         throw EgressError.hostConsentRequired(host: host.lowercased())
                     }
+                    origin = .cloudFirstTouchpoint(modelID: modelID, host: host.lowercased())
+                    let cloudPrompt = sentenceWindows.isEmpty
+                        ? sample.sampledPromptText
+                        : SentenceContextExtractor.buildCloudFirstTouchpointPrompt(
+                            title: record.title,
+                            scheme: scheme,
+                            candidates: candidates,
+                            windows: sentenceWindows,
+                            datasetContext: datasetContext,
+                            maxTokens: Self.maxClassificationSampleTokens
+                        )
                     let approved = try await gate.prepareCloudEgress(
                         destinationHost: host,
                         modelID: modelID,
-                        rawText: sample.sampledPromptText,
+                        rawText: cloudPrompt,
                         isCloudPrivateFolder: record.cloudPrivate,
-                        estimatedInputTokens: sample.estimatedSampleTokens,
-                        maxOutputTokens: 64
+                        estimatedInputTokens: TokenEstimator.estimateTokens(for: cloudPrompt),
+                        maxOutputTokens: 256
                     )
-                    let rawCandidateCode = try await responder(approved, candidates)
-                    validated = MemoryCatalogExporter.validateClassification(
-                        scheme: scheme,
-                        candidateCode: rawCandidateCode
+                    let rawCloudResponse = try await responder(approved, candidates)
+                    let parsed = SentenceContextExtractor.parseCloudSentenceClassifications(
+                        rawResponse: rawCloudResponse,
+                        scheme: scheme
                     )
+
+                    if !parsed.byCoordinate.isEmpty {
+                        sentenceUnits = sentenceWindows.map { window in
+                            let coord = "P\(window.paragraphIndex + 1).S\(window.sentenceIndex + 1)"
+                            let chosen: CatalogClassificationResult
+                            let chosenTier: MemoryContextFallbackTier
+                            if let cloudEntry = parsed.byCoordinate[coord] {
+                                chosen = cloudEntry.result
+                                chosenTier = cloudEntry.tier
+                            } else {
+                                let local = Self.resolveSingleSentenceLocally(
+                                    window: window,
+                                    record: record,
+                                    scheme: scheme,
+                                    allSchemeCandidates: allSchemeCandidates,
+                                    datasetContext: datasetContext
+                                )
+                                chosen = local.result
+                                chosenTier = local.tier
+                            }
+                            return SentenceMemoryUnit(
+                                id: "\(record.noteID.uuidString)-\(coord)",
+                                noteID: record.noteID,
+                                noteTitle: record.title,
+                                relativePath: record.relativePath,
+                                updatedUTC: record.updatedUTC,
+                                paragraphIndex: window.paragraphIndex,
+                                sentenceIndex: window.sentenceIndex,
+                                sectionHeading: window.sectionHeading,
+                                sentenceText: window.sentenceText,
+                                encapsulatedParagraphExcerpt: SentenceContextExtractor.compactExcerpt(window.encapsulatedParagraph),
+                                classification: chosen,
+                                resolvedContextTier: chosenTier,
+                                analysisOrigin: origin,
+                                tags: window.inlineTags.isEmpty ? sample.extractedTags : window.inlineTags,
+                                affinityScore: chosen.code == "UNCLASSIFIED" ? 0 : 10
+                            )
+                        }
+                        (validatedNoteClassification, noteResolvedTier) = Self.aggregateNoteClassification(
+                            from: sentenceUnits,
+                            fallbackSampleText: sample.sampledPromptText,
+                            fallbackCandidates: candidates,
+                            scheme: scheme,
+                            record: record,
+                            datasetContext: datasetContext
+                        )
+                    } else {
+                        let singleValidated = parsed.fallbackSingleCode
+                            ?? MemoryCatalogExporter.validateClassification(scheme: scheme, candidateCode: rawCloudResponse)
+                        validatedNoteClassification = singleValidated
+                        noteResolvedTier = singleValidated.code == "UNCLASSIFIED" ? .unresolved : .encapsulatedParagraph
+                        sentenceUnits = sentenceWindows.map { window in
+                            SentenceMemoryUnit(
+                                id: "\(record.noteID.uuidString)-P\(window.paragraphIndex + 1)S\(window.sentenceIndex + 1)",
+                                noteID: record.noteID,
+                                noteTitle: record.title,
+                                relativePath: record.relativePath,
+                                updatedUTC: record.updatedUTC,
+                                paragraphIndex: window.paragraphIndex,
+                                sentenceIndex: window.sentenceIndex,
+                                sectionHeading: window.sectionHeading,
+                                sentenceText: window.sentenceText,
+                                encapsulatedParagraphExcerpt: SentenceContextExtractor.compactExcerpt(window.encapsulatedParagraph),
+                                classification: singleValidated,
+                                resolvedContextTier: noteResolvedTier,
+                                analysisOrigin: origin,
+                                tags: window.inlineTags.isEmpty ? sample.extractedTags : window.inlineTags,
+                                affinityScore: singleValidated.code == "UNCLASSIFIED" ? 0 : 10
+                            )
+                        }
+                    }
                 }
             }
         }
@@ -292,7 +441,7 @@ public actor CatalogClassifierActor {
         return MemoryCatalogRow(
             noteID: record.noteID,
             updatedUTC: record.updatedUTC,
-            classification: validated,
+            classification: validatedNoteClassification,
             tableOfContentsPath: sample.tableOfContentsPath,
             title: record.title,
             tags: sample.extractedTags,
@@ -300,7 +449,10 @@ public actor CatalogClassifierActor {
             relativePath: record.relativePath,
             referenceCount: record.referenceCount,
             bodySHA256: record.bodySHA256,
-            revision: record.revision
+            revision: record.revision,
+            resolvedContextTier: noteResolvedTier,
+            sentenceMemories: sentenceUnits,
+            analysisOrigin: origin
         )
     }
 
@@ -327,7 +479,8 @@ public actor CatalogClassifierActor {
         return (url, rows)
     }
 
-    /// Classifies all resident indexed notes in the vault and atomically exports optional disposable `AI memories/ai_memories_catalog.csv`.
+    /// Classifies all resident indexed notes in the vault and atomically exports optional disposable
+    /// `AI memories/ai_memories_catalog.csv` plus sentence-level `AI memories/ai_memories_sentences.csv`.
     public func rebuildAndExportCatalogCSV(
         vault: VaultActor,
         index: VaultIndexActor,
@@ -346,7 +499,61 @@ public actor CatalogClassifierActor {
             rows: rows,
             toVaultRoot: vault.vaultRootURL
         )
+        let allUnits = rows.flatMap(\.sentenceMemories)
+        _ = try MemoryCatalogExporter.exportDerivedSentenceMemoriesCSV(
+            units: allUnits,
+            scheme: scheme,
+            toVaultRoot: vault.vaultRootURL
+        )
         return (url, rows)
+    }
+
+    /// Formats top relevant sentence-level categorised AI memory summaries for prompt context recall
+    /// (excluding any `cloud_private: true` notes when preparing cloud turns).
+    public static func buildSentenceMemoryRecallSummaries(
+        rows: [MemoryCatalogRow],
+        scheme: ClassificationScheme,
+        promptQuery: String,
+        maxSummaries: Int = 12
+    ) -> [String] {
+        let allUnits = rows.flatMap(\.sentenceMemories)
+        guard !allUnits.isEmpty else { return [] }
+        let queryTerms = promptQuery
+            .lowercased()
+            .components(separatedBy: CharacterSet.alphanumerics.inverted)
+            .filter { $0.count >= 3 }
+
+        let groups = SentenceContextExtractor.groupAndSort(units: allUnits, scheme: scheme)
+        var scored: [(unit: SentenceMemoryUnit, score: Int)] = []
+        for group in groups {
+            for unit in group.units {
+                var score = 10 - unit.resolvedContextTier.priorityRank
+                if unit.classification.code != "UNCLASSIFIED" {
+                    score += 4
+                }
+                let haystack = "\(unit.sentenceText) \(unit.noteTitle) \(unit.classification.groupHeading) \(unit.tags.joined(separator: " "))".lowercased()
+                for term in queryTerms where haystack.contains(term) {
+                    score += 5
+                }
+                scored.append((unit, score))
+            }
+        }
+
+        let top = scored
+            .sorted { lhs, rhs in
+                if lhs.score != rhs.score { return lhs.score > rhs.score }
+                if lhs.unit.updatedUTC != rhs.unit.updatedUTC { return lhs.unit.updatedUTC > rhs.unit.updatedUTC }
+                return lhs.unit.id < rhs.unit.id
+            }
+            .prefix(maxSummaries)
+
+        return top.map { entry in
+            let u = entry.unit
+            let code = u.classification.groupHeading.isEmpty
+                ? u.classification.code
+                : "\(u.classification.code) \(u.classification.groupHeading)"
+            return "[\(u.classification.scheme.rawValue): \(code) | \(u.resolvedContextTier.displayLabel) | \(u.noteTitle) \(u.coordinateLabel)] \(u.sentenceText)"
+        }
     }
 
     private func classifyAllVaultNotes(
@@ -357,24 +564,255 @@ public actor CatalogClassifierActor {
         egressGate: EgressGate?
     ) async throws -> [MemoryCatalogRow] {
         let records = try await index.allIndexedNotes()
-        var rows: [MemoryCatalogRow] = []
-        rows.reserveCapacity(records.count)
+        let eligibleRecords = records.filter {
+            $0.relativePath != MemoryCatalogExporter.derivedMarkdownIndexRelativePath
+        }
 
-        for record in records {
-            if record.relativePath == MemoryCatalogExporter.derivedMarkdownIndexRelativePath {
-                continue
-            }
+        // Pass 1: Read resident bodies and compute Dataset / Knowledge Base context (Tier 4 fallback).
+        var loadedPairs: [(record: IndexedNoteRecord, body: String)] = []
+        loadedPairs.reserveCapacity(eligibleRecords.count)
+        for record in eligibleRecords {
             let parsed = try await vault.readNote(relativePath: record.relativePath)
+            loadedPairs.append((record, parsed.body))
+        }
+        let datasetContext = Self.buildDatasetKnowledgeBaseContext(
+            loadedNotes: loadedPairs,
+            scheme: scheme
+        )
+
+        // Pass 2: Analyse, categorise, group & sort every note starting at the sentence level (Tier 1 -> 2 -> 3 -> 4).
+        var rows: [MemoryCatalogRow] = []
+        rows.reserveCapacity(loadedPairs.count)
+        for pair in loadedPairs {
             let row = try await classifyNote(
-                record: record,
-                body: parsed.body,
+                record: pair.record,
+                body: pair.body,
                 scheme: scheme,
                 backend: backend,
-                egressGate: egressGate
+                egressGate: egressGate,
+                datasetContext: datasetContext
             )
             rows.append(row)
         }
         return rows
+    }
+
+    /// Computes corpus-wide and per-folder dominant Catalogue Scheme codes across the entire dataset (Tier 4 fallback).
+    public static func buildDatasetKnowledgeBaseContext(
+        loadedNotes: [(record: IndexedNoteRecord, body: String)],
+        scheme: ClassificationScheme
+    ) -> DatasetKnowledgeBaseContext {
+        let allCandidates = MemoryCatalogExporter.candidateCodes(for: scheme)
+        guard scheme != .none, !allCandidates.isEmpty, !loadedNotes.isEmpty else {
+            return DatasetKnowledgeBaseContext(totalNotes: loadedNotes.count)
+        }
+
+        var folderCounts: [String: [String: Int]] = [:]
+        var corpusCounts: [String: Int] = [:]
+
+        for item in loadedNotes {
+            let sample = sampleNoteForClassification(title: item.record.title, body: item.body)
+            if let best = bestCandidateMatch(for: sample.sampledPromptText, candidates: allCandidates) {
+                corpusCounts[best.code, default: 0] += 1
+                folderCounts[item.record.folderPath, default: [:]][best.code, default: 0] += 1
+            }
+        }
+
+        func topCode(in counts: [String: Int]) -> String? {
+            counts.sorted { lhs, rhs in
+                if lhs.value != rhs.value { return lhs.value > rhs.value }
+                return lhs.key < rhs.key
+            }.first?.key
+        }
+
+        var dominantByFolder: [String: String] = [:]
+        for (folder, counts) in folderCounts {
+            if let winner = topCode(in: counts) {
+                dominantByFolder[folder] = winner
+            }
+        }
+        let corpusTop = topCode(in: corpusCounts)
+
+        let topThemes = corpusCounts
+            .sorted { lhs, rhs in
+                if lhs.value != rhs.value { return lhs.value > rhs.value }
+                return lhs.key < rhs.key
+            }
+            .prefix(5)
+            .map { code, count -> String in
+                let res = MemoryCatalogExporter.validateClassification(scheme: scheme, candidateCode: code)
+                return "\(res.code) \(res.groupHeading) (\(count))"
+            }
+            .joined(separator: ", ")
+
+        return DatasetKnowledgeBaseContext(
+            totalNotes: loadedNotes.count,
+            dominantSchemeCodeByFolder: dominantByFolder,
+            corpusDominantSchemeCode: corpusTop,
+            corpusSummaryText: topThemes
+        )
+    }
+
+    // MARK: - 4-Tier Sentence-First Classification Helpers
+
+    private static func bestCandidateMatch(
+        for text: String,
+        candidates: [(code: String, heading: String)]
+    ) -> (code: String, heading: String, score: Int)? {
+        let lowered = text.lowercased()
+        guard !lowered.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { return nil }
+
+        var best: (code: String, heading: String, score: Int)?
+        for entry in candidates {
+            let score = lexicalAffinityScore(code: entry.code, heading: entry.heading, loweredText: lowered)
+            guard score > 0 else { continue }
+            if let current = best {
+                if score > current.score || (score == current.score && entry.code < current.code) {
+                    best = (entry.code, entry.heading, score)
+                }
+            } else {
+                best = (entry.code, entry.heading, score)
+            }
+        }
+        return best
+    }
+
+    private static func resolveSingleSentenceLocally(
+        window: SentenceContextWindow,
+        record: IndexedNoteRecord,
+        scheme: ClassificationScheme,
+        allSchemeCandidates: [(code: String, heading: String)],
+        datasetContext: DatasetKnowledgeBaseContext
+    ) -> (result: CatalogClassificationResult, tier: MemoryContextFallbackTier, score: Int) {
+        // Tier 1 (Primary): Sentence itself + its Encapsulated Paragraph.
+        let tier1Text = "\(window.sentenceText)\n\(window.encapsulatedParagraph)"
+        if let hit = bestCandidateMatch(for: tier1Text, candidates: allSchemeCandidates) {
+            return (
+                MemoryCatalogExporter.validateClassification(scheme: scheme, candidateCode: hit.code),
+                .encapsulatedParagraph,
+                hit.score
+            )
+        }
+
+        // Tier 2 (Secondary Fallback): Surrounding Paragraphs (prev + current + next).
+        if let hit = bestCandidateMatch(for: window.surroundingParagraphs, candidates: allSchemeCandidates) {
+            return (
+                MemoryCatalogExporter.validateClassification(scheme: scheme, candidateCode: hit.code),
+                .surroundingParagraphs,
+                hit.score
+            )
+        }
+
+        // Tier 3 (Tertiary Fallback): Entirety of the Note (title + headings + bounded note body).
+        if let hit = bestCandidateMatch(for: window.noteContextSummary, candidates: allSchemeCandidates) {
+            return (
+                MemoryCatalogExporter.validateClassification(scheme: scheme, candidateCode: hit.code),
+                .entireNote,
+                hit.score
+            )
+        }
+
+        // Tier 4 (Quaternary Fallback): Entire Dataset / Knowledge Base (folder dominant -> corpus dominant).
+        let datasetCandidate = datasetContext.dominantSchemeCodeByFolder[record.folderPath]
+            ?? datasetContext.corpusDominantSchemeCode
+        if let code = datasetCandidate {
+            let validated = MemoryCatalogExporter.validateClassification(scheme: scheme, candidateCode: code)
+            if validated.code != "UNCLASSIFIED" {
+                return (validated, .entireDataset, 1)
+            }
+        }
+
+        return (
+            CatalogClassificationResult(scheme: scheme, code: "UNCLASSIFIED", groupHeading: ""),
+            .unresolved,
+            0
+        )
+    }
+
+    private static func classifySentenceWindowsLocally(
+        windows: [SentenceContextWindow],
+        record: IndexedNoteRecord,
+        sample: ClassificationTranscriptSample,
+        scheme: ClassificationScheme,
+        allSchemeCandidates: [(code: String, heading: String)],
+        datasetContext: DatasetKnowledgeBaseContext,
+        origin: MemoryAnalysisOrigin
+    ) -> [SentenceMemoryUnit] {
+        windows.map { window in
+            let resolved = resolveSingleSentenceLocally(
+                window: window,
+                record: record,
+                scheme: scheme,
+                allSchemeCandidates: allSchemeCandidates,
+                datasetContext: datasetContext
+            )
+            return SentenceMemoryUnit(
+                id: "\(record.noteID.uuidString)-P\(window.paragraphIndex + 1)S\(window.sentenceIndex + 1)",
+                noteID: record.noteID,
+                noteTitle: record.title,
+                relativePath: record.relativePath,
+                updatedUTC: record.updatedUTC,
+                paragraphIndex: window.paragraphIndex,
+                sentenceIndex: window.sentenceIndex,
+                sectionHeading: window.sectionHeading,
+                sentenceText: window.sentenceText,
+                encapsulatedParagraphExcerpt: SentenceContextExtractor.compactExcerpt(window.encapsulatedParagraph),
+                classification: resolved.result,
+                resolvedContextTier: resolved.tier,
+                analysisOrigin: origin,
+                tags: window.inlineTags.isEmpty ? sample.extractedTags : window.inlineTags,
+                affinityScore: resolved.score
+            )
+        }
+    }
+
+    private static func aggregateNoteClassification(
+        from sentenceUnits: [SentenceMemoryUnit],
+        fallbackSampleText: String,
+        fallbackCandidates: [(code: String, heading: String)],
+        scheme: ClassificationScheme,
+        record: IndexedNoteRecord,
+        datasetContext: DatasetKnowledgeBaseContext
+    ) -> (CatalogClassificationResult, MemoryContextFallbackTier) {
+        let classified = sentenceUnits.filter { $0.classification.code != "UNCLASSIFIED" }
+        if !classified.isEmpty {
+            var weightedByCode: [String: (weight: Int, bestTier: MemoryContextFallbackTier, result: CatalogClassificationResult)] = [:]
+            for unit in classified {
+                let tierWeight = max(1, 5 - unit.resolvedContextTier.priorityRank)
+                let code = unit.classification.code
+                if var existing = weightedByCode[code] {
+                    existing.weight += tierWeight
+                    if unit.resolvedContextTier < existing.bestTier {
+                        existing.bestTier = unit.resolvedContextTier
+                    }
+                    weightedByCode[code] = existing
+                } else {
+                    weightedByCode[code] = (tierWeight, unit.resolvedContextTier, unit.classification)
+                }
+            }
+            if let winner = weightedByCode.values.sorted(by: { lhs, rhs in
+                if lhs.weight != rhs.weight { return lhs.weight > rhs.weight }
+                if lhs.bestTier != rhs.bestTier { return lhs.bestTier < rhs.bestTier }
+                return lhs.result.code < rhs.result.code
+            }).first {
+                return (winner.result, winner.bestTier)
+            }
+        }
+
+        // Empty-prose note fallback (Tier 3 Note Title/Sample -> Tier 4 Dataset)
+        if let bestLocal = pickBestLocalCode(candidates: fallbackCandidates, sampledText: fallbackSampleText) {
+            let validated = MemoryCatalogExporter.validateClassification(scheme: scheme, candidateCode: bestLocal)
+            if validated.code != "UNCLASSIFIED" {
+                return (validated, .entireNote)
+            }
+        }
+        if let datasetCode = datasetContext.dominantSchemeCodeByFolder[record.folderPath] ?? datasetContext.corpusDominantSchemeCode {
+            let validated = MemoryCatalogExporter.validateClassification(scheme: scheme, candidateCode: datasetCode)
+            if validated.code != "UNCLASSIFIED" {
+                return (validated, .entireDataset)
+            }
+        }
+        return (CatalogClassificationResult(scheme: scheme, code: "UNCLASSIFIED", groupHeading: ""), .unresolved)
     }
 
     // MARK: - Private Lexical & Metadata Helpers

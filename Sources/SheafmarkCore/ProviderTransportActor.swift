@@ -235,6 +235,61 @@ public actor ProviderTransportActor {
         )
     }
 
+    /// Executes an already `EgressGate`-approved sentence-first AI memory classification prompt against a single cloud endpoint
+    /// (zero web grounding, zero key rotation, zero automatic failover to paid models).
+    public func executeApprovedClassificationPrompt(
+        endpoint: ProviderEndpointDescriptor,
+        apiKey: String,
+        approvedPayload: ApprovedEgressPayload,
+        maxOutputTokens: Int = 256
+    ) async throws -> String {
+        if let unsafeReason = PageReferenceFetcher.validatePublicHTTPSURL(endpoint.endpointURL) {
+            throw ProviderTransportError.insecureOrPrivateEndpointURL(reason: unsafeReason)
+        }
+        guard let destinationHost = endpoint.endpointURL.host?.lowercased(), !destinationHost.isEmpty else {
+            throw ProviderTransportError.insecureOrPrivateEndpointURL(reason: "Missing endpoint host.")
+        }
+        let trimmedKey = apiKey.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmedKey.isEmpty else {
+            throw ProviderTransportError.emptyAPIKey
+        }
+
+        let urlRequest = try Self.buildHTTPSRequest(
+            endpoint: endpoint,
+            apiKey: trimmedKey,
+            redactedPayloadText: approvedPayload.redactedText,
+            maxOutputTokens: max(64, maxOutputTokens),
+            enableNativeWebGrounding: false
+        )
+
+        let isEffectiveFreeModel = !approvedPayload.isPaidSend
+        let wireResponse: HTTPSWireResponse
+        do {
+            wireResponse = try await wireClient.send(urlRequest)
+        } catch let urlErr as URLError where urlErr.code == .timedOut && isEffectiveFreeModel {
+            throw ProviderTransportError.freeModelHardStopped(statusCode: 408, preservedPartialReply: "")
+        }
+
+        let hardStopCodes: Set<Int> = [408, 429, 503, 504, 529]
+        if isEffectiveFreeModel && hardStopCodes.contains(wireResponse.statusCode) {
+            throw ProviderTransportError.freeModelHardStopped(
+                statusCode: wireResponse.statusCode,
+                preservedPartialReply: wireResponse.partialStreamedTextBeforeFailure
+            )
+        }
+
+        guard (200...299).contains(wireResponse.statusCode) else {
+            throw ProviderTransportError.upstreamHTTPFailure(statusCode: wireResponse.statusCode)
+        }
+
+        let (replyText, _) = try Self.parseProviderResponse(
+            wireFormat: endpoint.wireFormat,
+            data: wireResponse.bodyData,
+            includeSources: false
+        )
+        return replyText
+    }
+
     // MARK: - Provider Wire Serialization & Parsing
 
     public static func buildHTTPSRequest(

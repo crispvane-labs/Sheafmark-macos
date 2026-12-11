@@ -215,6 +215,9 @@ final class WorkspaceViewModel {
     var inheritedCloudPrivateFromParent: Bool = false
     var isDeepResearchEnabled: Bool = false
     var activeClassificationScheme: ClassificationScheme = .lcc
+    var latestCatalogRows: [MemoryCatalogRow] = []
+    var sentenceMemoryCount: Int = 0
+    var lastMemoryAnalysisOriginLabel: String = "Local Sentence-First"
 
     // Model Ordering & Settings State (`+` API Keys, Monthly AUD Ceiling, Per-Host Consent)
     var modelPreferences = ModelDropdownPreferences(
@@ -543,19 +546,42 @@ final class WorkspaceViewModel {
                 self.indexedNotes = notes
                 self.syncDiscoveredProjectFolders(from: notes)
 
-                if autoLearnMemories && (report.indexedOrUpdatedCount > 0 || report.removedStaleCount > 0) {
-                    let indexResult = try? await classifier.rebuildAndExportMarkdownIndex(
+                if autoLearnMemories && (report.indexedOrUpdatedCount > 0 || report.removedStaleCount > 0 || self.latestCatalogRows.isEmpty) {
+                    let backend = await self.resolveFirstTouchpointMemoryBackend()
+                    let indexResult: (markdownURL: URL, rows: [MemoryCatalogRow])?
+                    if let cloudOrLocal = try? await classifier.rebuildAndExportMarkdownIndex(
                         vault: vault,
                         index: index,
-                        scheme: scheme
-                    )
+                        scheme: scheme,
+                        backend: backend,
+                        egressGate: self.egressGate
+                    ) {
+                        indexResult = cloudOrLocal
+                    } else {
+                        // Never stall memory indexing on transient cloud 429/503 or offline states; fall back cleanly to local 4-tier analysis.
+                        indexResult = try? await classifier.rebuildAndExportMarkdownIndex(
+                            vault: vault,
+                            index: index,
+                            scheme: scheme,
+                            backend: .localOnDeviceOrLexical,
+                            egressGate: nil
+                        )
+                    }
+
+                    if let indexResult {
+                        self.latestCatalogRows = indexResult.rows
+                        self.sentenceMemoryCount = indexResult.rows.reduce(0) { $0 + $1.sentenceMemories.count }
+                        self.lastMemoryAnalysisOriginLabel = indexResult.rows.first?.analysisOrigin.displayLabel ?? "Local Sentence-First"
+                    }
+
                     if reason == "finder_folder_change" || reason == "app_active" || reason == "queued_finder_change" {
                         let learnedCount = report.indexedOrUpdatedCount
                         let totalMemories = indexResult?.rows.count ?? notes.count
+                        let totalSentences = self.sentenceMemoryCount
                         if learnedCount > 0 {
-                            self.statusBanner = "Auto-learned \(learnedCount) new or updated Markdown memory file(s) from Finder (\(totalMemories) total memories)."
+                            self.statusBanner = "Auto-learned \(learnedCount) Markdown file(s) (\(totalMemories) notes, \(totalSentences) sentence memories, scheme: \(scheme.rawValue), \(self.lastMemoryAnalysisOriginLabel))."
                         } else if report.removedStaleCount > 0 {
-                            self.statusBanner = "Updated AI memories after \(report.removedStaleCount) removed Markdown file(s) (\(totalMemories) total memories)."
+                            self.statusBanner = "Updated AI memories after \(report.removedStaleCount) removed file(s) (\(totalMemories) notes, \(totalSentences) sentence memories)."
                         }
                     }
                 }
@@ -670,6 +696,55 @@ final class WorkspaceViewModel {
         statusBanner = "Created project folder '\(path)'."
     }
 
+    /// Resolves the first-touchpoint sentence-level AI memory backend:
+    /// Uses the active cloud AI model through `EgressGate` when a free-tier cloud model is selected with an existing
+    /// local Keychain key and explicit Guideline `5.1.2(i)` host consent (while `cloud_private: true` notes always stay local).
+    /// Otherwise runs the identical 4-tier sentence-first hierarchy strictly locally with zero network I/O.
+    private func resolveFirstTouchpointMemoryBackend() async -> CatalogClassificationBackend {
+        let modelID = effectiveActiveModelID
+        guard modelID != "apple-foundation-on-device" else {
+            return .localOnDeviceOrLexical
+        }
+        let matchingProfile = Self.findMatchingAPIKeyProfile(forModelID: modelID, profiles: apiKeyProfiles)
+        guard let profile = matchingProfile,
+              let endpoint = ProviderTransportActor.resolveEndpointDescriptor(
+                modelID: modelID,
+                matchingProfile: profile
+              ),
+              let host = endpoint.endpointURL.host?.lowercased(),
+              !host.isEmpty else {
+            return .localOnDeviceOrLexical
+        }
+        // Never trigger unconfirmed paid charges automatically in the background; require verified free-tier + prior host consent.
+        guard endpoint.userDeclaredFreeTier,
+              let costEval = try? ModelPriceCatalog.baseline2026Dec09.evaluateUpfrontSendCost(
+                modelID: modelID,
+                userDeclaredFreeTier: endpoint.userDeclaredFreeTier,
+                estimatedInputTokens: 1_200,
+                reservedOutputTokens: 256
+              ),
+              !costEval.effectiveIsPaid else {
+            return .localOnDeviceOrLexical
+        }
+        guard await egressGate.hasConsent(forHost: host),
+              let (_, secretKey) = try? await apiKeyRegistry.resolveExplicitSingleSecret(forProfileID: profile.id) else {
+            return .localOnDeviceOrLexical
+        }
+        let transport = providerTransport
+        return .optInCloudViaEgressGate(
+            destinationHost: host,
+            modelID: modelID,
+            responder: { approvedPayload, _ in
+                try await transport.executeApprovedClassificationPrompt(
+                    endpoint: endpoint,
+                    apiKey: secretKey,
+                    approvedPayload: approvedPayload,
+                    maxOutputTokens: 256
+                )
+            }
+        )
+    }
+
     func rebuildDerivedMemoryMarkdownIndex() {
         guard let index = vaultIndexActor else { return }
         let vault = vaultActor
@@ -677,12 +752,29 @@ final class WorkspaceViewModel {
         let classifier = catalogClassifier
         Task {
             do {
-                let result = try await classifier.rebuildAndExportMarkdownIndex(
-                    vault: vault,
-                    index: index,
-                    scheme: scheme
-                )
-                self.statusBanner = "Refreshed AI memories/ai_memories_index.md (\(result.rows.count) Markdown memories, scheme: \(scheme.rawValue))."
+                let backend = await self.resolveFirstTouchpointMemoryBackend()
+                let result: (markdownURL: URL, rows: [MemoryCatalogRow])
+                do {
+                    result = try await classifier.rebuildAndExportMarkdownIndex(
+                        vault: vault,
+                        index: index,
+                        scheme: scheme,
+                        backend: backend,
+                        egressGate: self.egressGate
+                    )
+                } catch {
+                    result = try await classifier.rebuildAndExportMarkdownIndex(
+                        vault: vault,
+                        index: index,
+                        scheme: scheme,
+                        backend: .localOnDeviceOrLexical,
+                        egressGate: nil
+                    )
+                }
+                self.latestCatalogRows = result.rows
+                self.sentenceMemoryCount = result.rows.reduce(0) { $0 + $1.sentenceMemories.count }
+                self.lastMemoryAnalysisOriginLabel = result.rows.first?.analysisOrigin.displayLabel ?? "Local Sentence-First"
+                self.statusBanner = "Refreshed AI memories/ai_memories_index.md (\(result.rows.count) notes, \(self.sentenceMemoryCount) sentence memories, scheme: \(scheme.rawValue), \(self.lastMemoryAnalysisOriginLabel))."
             } catch {
                 self.statusBanner = "Memory overview refresh deferred until Markdown notes exist in the Vault."
             }
@@ -696,12 +788,29 @@ final class WorkspaceViewModel {
         let classifier = catalogClassifier
         Task {
             do {
-                let result = try await classifier.rebuildAndExportCatalogCSV(
-                    vault: vault,
-                    index: index,
-                    scheme: scheme
-                )
-                self.statusBanner = "Exported optional disposable overview AI memories/ai_memories_catalog.csv (\(result.rows.count) notes, scheme: \(scheme.rawValue))."
+                let backend = await self.resolveFirstTouchpointMemoryBackend()
+                let result: (csvURL: URL, rows: [MemoryCatalogRow])
+                do {
+                    result = try await classifier.rebuildAndExportCatalogCSV(
+                        vault: vault,
+                        index: index,
+                        scheme: scheme,
+                        backend: backend,
+                        egressGate: self.egressGate
+                    )
+                } catch {
+                    result = try await classifier.rebuildAndExportCatalogCSV(
+                        vault: vault,
+                        index: index,
+                        scheme: scheme,
+                        backend: .localOnDeviceOrLexical,
+                        egressGate: nil
+                    )
+                }
+                self.latestCatalogRows = result.rows
+                self.sentenceMemoryCount = result.rows.reduce(0) { $0 + $1.sentenceMemories.count }
+                self.lastMemoryAnalysisOriginLabel = result.rows.first?.analysisOrigin.displayLabel ?? "Local Sentence-First"
+                self.statusBanner = "Exported AI memories/ai_memories_catalog.csv & ai_memories_sentences.csv (\(result.rows.count) notes, \(self.sentenceMemoryCount) sentence memories, scheme: \(scheme.rawValue))."
             } catch {
                 self.statusBanner = "CSV export deferred until Markdown notes exist in the Vault."
             }
@@ -817,6 +926,17 @@ final class WorkspaceViewModel {
         let currentInstruction = scopedInstructionText
         let currentFolder = selectedFolderPath
         let profilesSnapshot = apiKeyProfiles
+        let activeScheme = activeClassificationScheme
+        let privateNoteIDs = Set(indexedNotes.filter(\.cloudPrivate).map(\.noteID))
+        let eligibleMemoryRows = isLocalOnDevice
+            ? latestCatalogRows
+            : latestCatalogRows.filter { !privateNoteIDs.contains($0.noteID) }
+        let sentenceMemorySummaries = CatalogClassifierActor.buildSentenceMemoryRecallSummaries(
+            rows: eligibleMemoryRows,
+            scheme: activeScheme,
+            promptQuery: prompt,
+            maxSummaries: isLocalOnDevice ? 5 : 14
+        )
 
         activeSendTask = Task {
             defer {
@@ -858,6 +978,7 @@ final class WorkspaceViewModel {
                         mode: .onDeviceTN3193,
                         cascade: cascade,
                         retrievedPassages: candidatePassages,
+                        matchingCatalogSummaries: sentenceMemorySummaries,
                         userPrompt: prompt
                     )
                     let pending = try await vault.beginTurnWrite(
@@ -910,6 +1031,7 @@ final class WorkspaceViewModel {
                     mode: .cloudCacheStable(),
                     cascade: cascade,
                     retrievedPassages: candidatePassages,
+                    matchingCatalogSummaries: sentenceMemorySummaries,
                     userPrompt: prompt
                 )
 
@@ -1485,6 +1607,10 @@ struct SheafmarkMainWindowView: View {
                                 .labelsHidden()
                                 .frame(maxWidth: .infinity, alignment: .leading)
                                 .accessibilityLabel("Catalogue Scheme")
+                                Text("Sentence-First 4-Tier Memory Hierarchy: Sentence in Encapsulated Paragraph -> Surrounding Paragraphs -> Entire Note -> Entire Dataset (\(viewModel.sentenceMemoryCount) sentence memories • \(viewModel.lastMemoryAnalysisOriginLabel)).")
+                                    .font(.caption2)
+                                    .foregroundStyle(.secondary)
+                                    .fixedSize(horizontal: false, vertical: true)
                             }
 
                             Divider()
@@ -1590,6 +1716,7 @@ struct SheafmarkMainWindowView: View {
         }
         .onChange(of: viewModel.activeClassificationScheme) { _, _ in
             viewModel.persistPreferences()
+            viewModel.rebuildDerivedMemoryMarkdownIndex()
         }
         .sheet(item: $viewModel.activeDocSheet) { sheet in
             VStack(alignment: .leading, spacing: 12) {
