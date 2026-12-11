@@ -66,6 +66,10 @@ struct SheafmarkApp: App {
         Window("Sheafmark", id: "main") {
             SheafmarkMainWindowView(viewModel: workspaceState)
                 .frame(minWidth: 960, minHeight: 640)
+                .preferredColorScheme(workspaceState.preferredSwiftUIColorScheme)
+                .onAppear {
+                    workspaceState.applyNativeMacOSAppearance()
+                }
         }
         .defaultSize(width: 1180, height: 760)
         .commands {
@@ -121,6 +125,19 @@ struct SheafmarkApp: App {
                 }
                 .keyboardShortcut("0", modifiers: [.command, .option])
                 .disabled(workspaceState.paneVisibility.visibleCount == 3)
+
+                Divider()
+
+                Toggle("Dark Mode", isOn: Binding(
+                    get: { workspaceState.isDarkModeActive },
+                    set: { workspaceState.setDarkModeEnabled($0) }
+                ))
+                .keyboardShortcut("l", modifiers: [.command, .option])
+
+                Toggle("Match macOS System Appearance", isOn: Binding(
+                    get: { workspaceState.appearanceMode == .system },
+                    set: { workspaceState.setMatchSystemAppearance($0) }
+                ))
             }
 
             CommandGroup(after: .textEditing) {
@@ -198,8 +215,9 @@ final class WorkspaceViewModel {
     var selectedNoteRecord: IndexedNoteRecord?
     var activeNoteBodyPreview: String = ""
 
-    // Search, Composer, Pane Visibility & Inspector Controls
+    // Search, Composer, Pane Visibility, Appearance & Inspector Controls
     var paneVisibility = WorkspacePaneVisibilityState()
+    var appearanceMode: AppAppearanceMode = .system
     var vaultSearchQuery: String = ""
     var focusVaultSearchTrigger: Int = 0
     var promptDraft: String = ""
@@ -267,6 +285,7 @@ final class WorkspaceViewModel {
         self.monthlyAUDCeiling = persisted.monthlyAUDCeiling
         self.activeClassificationScheme = persisted.activeClassificationScheme
         self.paneVisibility = persisted.paneVisibilityState
+        self.appearanceMode = persisted.appearanceMode
         self.apiKeyRegistry = APIKeyProfileRegistryActor(restoredMetadataRows: persisted.apiKeyMetadataRows)
 
         var resolvedVault = defaultVault
@@ -307,10 +326,70 @@ final class WorkspaceViewModel {
             }
         }
 
+        applyNativeMacOSAppearance()
         startMonitoringVaultFolder()
         registerAppActivationObserver()
         loadScopedInstructionAndPrivacyFromVault()
         scanVaultOnLifecycleEvent(reason: "launch", autoLearnMemories: true)
+    }
+
+    var preferredSwiftUIColorScheme: ColorScheme? {
+        switch appearanceMode {
+        case .system: return nil
+        case .light: return .light
+        case .dark: return .dark
+        }
+    }
+
+    var systemIsCurrentlyDark: Bool {
+        if appearanceMode == .system,
+           let best = NSApp?.effectiveAppearance.bestMatch(from: [.darkAqua, .aqua]) {
+            return best == .darkAqua
+        }
+        return UserDefaults.standard.string(forKey: "AppleInterfaceStyle") == "Dark"
+    }
+
+    var isDarkModeActive: Bool {
+        appearanceMode.effectiveIsDarkMode(systemIsDark: systemIsCurrentlyDark)
+    }
+
+    func setDarkModeEnabled(_ enabled: Bool) {
+        appearanceMode = AppAppearanceMode.fromDarkModeToggle(enabled)
+        applyNativeMacOSAppearance()
+        persistPreferences()
+        statusBanner = enabled
+            ? "Appearance switched to macOS Dark Mode."
+            : "Appearance switched to macOS Light Mode."
+    }
+
+    func setMatchSystemAppearance(_ matchSystem: Bool) {
+        if matchSystem {
+            appearanceMode = .system
+            statusBanner = "Appearance set to match macOS System Settings."
+        } else {
+            appearanceMode = AppAppearanceMode.fromDarkModeToggle(systemIsCurrentlyDark)
+            statusBanner = appearanceMode == .dark
+                ? "Appearance locked to macOS Dark Mode."
+                : "Appearance locked to macOS Light Mode."
+        }
+        applyNativeMacOSAppearance()
+        persistPreferences()
+    }
+
+    func applyNativeMacOSAppearance() {
+        let targetAppearance: NSAppearance?
+        switch appearanceMode {
+        case .system:
+            targetAppearance = nil
+        case .light:
+            targetAppearance = NSAppearance(named: .aqua)
+        case .dark:
+            targetAppearance = NSAppearance(named: .darkAqua)
+        }
+        NSApp?.appearance = targetAppearance
+        for window in NSApp?.windows ?? [] {
+            window.appearance = targetAppearance
+        }
     }
 
     func persistPreferences() {
@@ -322,7 +401,8 @@ final class WorkspaceViewModel {
             activeClassificationScheme: activeClassificationScheme,
             isNotesListVisible: paneVisibility.isNotesListVisible,
             isConversationVisible: paneVisibility.isConversationVisible,
-            isInspectorVisible: paneVisibility.isInspectorVisible
+            isInspectorVisible: paneVisibility.isInspectorVisible,
+            appearanceMode: appearanceMode
         )
         settingsStore.savePreferences(snapshot)
     }
@@ -1741,9 +1821,11 @@ struct SheafmarkMainWindowView: View {
             }
             .padding(20)
             .frame(minWidth: 640, minHeight: 460)
+            .preferredColorScheme(viewModel.preferredSwiftUIColorScheme)
         }
         .sheet(isPresented: $viewModel.showingSettingsSheet) {
             SheafmarkSettingsSheetView(viewModel: viewModel)
+                .preferredColorScheme(viewModel.preferredSwiftUIColorScheme)
         }
         .sheet(isPresented: $viewModel.showingRedactionPreview) {
             let preview = viewModel.liveRedactionPreview
@@ -1782,6 +1864,7 @@ struct SheafmarkMainWindowView: View {
             }
             .padding(20)
             .frame(minWidth: 540, minHeight: 340)
+            .preferredColorScheme(viewModel.preferredSwiftUIColorScheme)
         }
         .sheet(isPresented: Binding(
             get: { viewModel.pendingCrisisNotice != nil },
@@ -1812,6 +1895,7 @@ struct SheafmarkMainWindowView: View {
                 }
                 .padding(20)
                 .frame(width: 480)
+                .preferredColorScheme(viewModel.preferredSwiftUIColorScheme)
             }
         }
         .sheet(isPresented: Binding(
@@ -1853,6 +1937,7 @@ struct SheafmarkMainWindowView: View {
                 }
                 .padding(20)
                 .frame(width: 540)
+                .preferredColorScheme(viewModel.preferredSwiftUIColorScheme)
             }
         }
         .sheet(isPresented: Binding(
@@ -1884,6 +1969,7 @@ struct SheafmarkMainWindowView: View {
                 }
                 .padding(20)
                 .frame(width: 480)
+                .preferredColorScheme(viewModel.preferredSwiftUIColorScheme)
             }
         }
         .sheet(isPresented: $viewModel.showingDeleteConfirmation) {
@@ -1916,6 +2002,7 @@ struct SheafmarkMainWindowView: View {
             }
             .padding(20)
             .frame(width: 500)
+            .preferredColorScheme(viewModel.preferredSwiftUIColorScheme)
         }
     }
 
@@ -2030,6 +2117,11 @@ struct FormattedMarkdownDocumentView: View {
 
 struct SheafmarkSettingsSheetView: View {
     @Bindable var viewModel: WorkspaceViewModel
+    @Environment(\.colorScheme) private var environmentColorScheme
+
+    private var effectiveIsDarkMode: Bool {
+        viewModel.appearanceMode.effectiveIsDarkMode(systemIsDark: environmentColorScheme == .dark)
+    }
 
     var body: some View {
         VStack(alignment: .leading, spacing: 14) {
@@ -2045,7 +2137,62 @@ struct SheafmarkSettingsSheetView: View {
             }
 
             TabView {
-                // Tab 1: Customizable AI Model Dropdown Order
+                // Tab 1: Native macOS Light Mode / Dark Mode Appearance Toggle
+                Form {
+                    Section("Light Mode / Dark Mode") {
+                        Toggle("Dark Mode", isOn: Binding(
+                            get: { effectiveIsDarkMode },
+                            set: { viewModel.setDarkModeEnabled($0) }
+                        ))
+                        .accessibilityLabel("Toggle Dark Mode")
+
+                        Toggle("Match macOS System Appearance", isOn: Binding(
+                            get: { viewModel.appearanceMode == .system },
+                            set: { viewModel.setMatchSystemAppearance($0) }
+                        ))
+                        .accessibilityLabel("Match macOS System Appearance")
+
+                        LabeledContent(
+                            "Active macOS Colour Scheme",
+                            value: effectiveIsDarkMode
+                                ? "Dark Mode (macOS Dark Aqua)"
+                                : "Light Mode (macOS Aqua)"
+                        )
+
+                        Text(
+                            viewModel.appearanceMode == .system
+                                ? "Currently following macOS System Settings automatically. Flip Dark Mode on or off anytime to switch directly between native macOS Dark and Light colour schemes."
+                                : "Using your selected native macOS \(effectiveIsDarkMode ? "Dark Mode" : "Light Mode") colour scheme across all panes, toolbars, editors, and sheets. Turn on Match macOS System Appearance to follow System Settings again."
+                        )
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                        .fixedSize(horizontal: false, vertical: true)
+                    }
+
+                    Section("macOS Native Surface Preview") {
+                        VStack(alignment: .leading, spacing: 6) {
+                            Text("Sheafmark Workspace Surface")
+                                .font(.subheadline.weight(.semibold))
+                                .foregroundStyle(.primary)
+                            Text("Uses Apple's native macOS Light (Aqua) and Dark (Dark Aqua) semantic colours for readable text, subtle separators, and comfortable contrast.")
+                                .font(.caption)
+                                .foregroundStyle(.secondary)
+                                .fixedSize(horizontal: false, vertical: true)
+                        }
+                        .padding(10)
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                        .background(Color(nsColor: .textBackgroundColor))
+                        .clipShape(RoundedRectangle(cornerRadius: 6))
+                        .overlay(
+                            RoundedRectangle(cornerRadius: 6)
+                                .stroke(Color(nsColor: .separatorColor), lineWidth: 1)
+                        )
+                    }
+                }
+                .padding()
+                .tabItem { Text("Appearance") }
+
+                // Tab 2: Customizable AI Model Dropdown Order
                 VStack(alignment: .leading, spacing: 10) {
                     Text("Customize Model Dropdown Order (Top to Bottom)")
                         .font(.subheadline)

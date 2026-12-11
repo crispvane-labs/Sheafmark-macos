@@ -1,5 +1,45 @@
 import Foundation
 
+/// Controls how Sheafmark applies native macOS Light Mode (`NSAppearance.Name.aqua`) and Dark Mode (`NSAppearance.Name.darkAqua`) colour schemes.
+public enum AppAppearanceMode: String, Codable, Sendable, CaseIterable, Identifiable {
+    case system = "system"
+    case light = "light"
+    case dark = "dark"
+
+    public var id: String { rawValue }
+
+    public var displayTitle: String {
+        switch self {
+        case .system: return "Match macOS System Appearance"
+        case .light: return "Light Mode (macOS Aqua)"
+        case .dark: return "Dark Mode (macOS Dark Aqua)"
+        }
+    }
+
+    /// Native AppKit `NSAppearance.Name` raw string (`nil` lets macOS follow System Settings automatically).
+    public var nsAppearanceNameRawValue: String? {
+        switch self {
+        case .system: return nil
+        case .light: return "NSAppearanceNameAqua"
+        case .dark: return "NSAppearanceNameDarkAqua"
+        }
+    }
+
+    /// Resolves whether Dark Mode is currently active, using the current macOS system appearance when set to `.system`.
+    public func effectiveIsDarkMode(systemIsDark: Bool) -> Bool {
+        switch self {
+        case .system: return systemIsDark
+        case .light: return false
+        case .dark: return true
+        }
+    }
+
+    /// Returns the explicit `.dark` or `.light` mode when the user flips the Dark Mode toggle ON/OFF in Settings.
+    public static func fromDarkModeToggle(_ isDarkModeEnabled: Bool) -> AppAppearanceMode {
+        isDarkModeEnabled ? .dark : .light
+    }
+}
+
 /// Persists non-secret workspace preferences in `UserDefaults` (`PrivacyInfo.xcprivacy` required-reason `CA92.1`).
 /// Raw API keys are NEVER stored here — they reside strictly in the local macOS Keychain (`This Device Only`).
 public struct WorkspacePersistedPreferences: Sendable, Equatable, Codable {
@@ -11,6 +51,19 @@ public struct WorkspacePersistedPreferences: Sendable, Equatable, Codable {
     public var isNotesListVisible: Bool
     public var isConversationVisible: Bool
     public var isInspectorVisible: Bool
+    public var appearanceMode: AppAppearanceMode
+
+    private enum CodingKeys: String, CodingKey {
+        case modelPreferences
+        case apiKeyMetadataRows
+        case consentedHosts
+        case monthlyAUDCeiling
+        case activeClassificationScheme
+        case isNotesListVisible
+        case isConversationVisible
+        case isInspectorVisible
+        case appearanceMode
+    }
 
     public init(
         modelPreferences: ModelDropdownPreferences = ModelDropdownPreferences(
@@ -28,7 +81,8 @@ public struct WorkspacePersistedPreferences: Sendable, Equatable, Codable {
         activeClassificationScheme: ClassificationScheme = .lcc,
         isNotesListVisible: Bool = true,
         isConversationVisible: Bool = true,
-        isInspectorVisible: Bool = true
+        isInspectorVisible: Bool = true,
+        appearanceMode: AppAppearanceMode = .system
     ) {
         self.modelPreferences = modelPreferences
         self.apiKeyMetadataRows = apiKeyMetadataRows
@@ -38,6 +92,22 @@ public struct WorkspacePersistedPreferences: Sendable, Equatable, Codable {
         self.isNotesListVisible = isNotesListVisible
         self.isConversationVisible = isConversationVisible
         self.isInspectorVisible = isInspectorVisible
+        self.appearanceMode = appearanceMode
+    }
+
+    /// Backward-compatible decoder so existing `workspacePreferencesV1` payloads without `appearanceMode` migrate cleanly.
+    public init(from decoder: any Decoder) throws {
+        let defaults = WorkspacePersistedPreferences()
+        let container = try decoder.container(keyedBy: CodingKeys.self)
+        self.modelPreferences = try container.decodeIfPresent(ModelDropdownPreferences.self, forKey: .modelPreferences) ?? defaults.modelPreferences
+        self.apiKeyMetadataRows = try container.decodeIfPresent([APIKeyProfileRow].self, forKey: .apiKeyMetadataRows) ?? defaults.apiKeyMetadataRows
+        self.consentedHosts = try container.decodeIfPresent([String].self, forKey: .consentedHosts) ?? defaults.consentedHosts
+        self.monthlyAUDCeiling = try container.decodeIfPresent(Double.self, forKey: .monthlyAUDCeiling) ?? defaults.monthlyAUDCeiling
+        self.activeClassificationScheme = try container.decodeIfPresent(ClassificationScheme.self, forKey: .activeClassificationScheme) ?? defaults.activeClassificationScheme
+        self.isNotesListVisible = try container.decodeIfPresent(Bool.self, forKey: .isNotesListVisible) ?? defaults.isNotesListVisible
+        self.isConversationVisible = try container.decodeIfPresent(Bool.self, forKey: .isConversationVisible) ?? defaults.isConversationVisible
+        self.isInspectorVisible = try container.decodeIfPresent(Bool.self, forKey: .isInspectorVisible) ?? defaults.isInspectorVisible
+        self.appearanceMode = try container.decodeIfPresent(AppAppearanceMode.self, forKey: .appearanceMode) ?? .system
     }
 
     public var paneVisibilityState: WorkspacePaneVisibilityState {
