@@ -1961,39 +1961,43 @@ struct SheafmarkMainWindowView: View {
             .background(theme.surface)
             .navigationTitle(viewModel.selectedFolderPath.components(separatedBy: "/").last ?? "Sheafmark")
             .toolbar {
-                ToolbarItemGroup(placement: .automatic) {
-                    Toggle(isOn: Binding(
-                        get: { viewModel.paneVisibility.isNotesListVisible },
-                        set: { viewModel.setWorkspacePaneVisible($0, for: .notesList) }
-                    )) {
-                        Label("Notes & Search", systemImage: "list.bullet.rectangle")
-                    }
-                    .toggleStyle(MonochromeToggleButtonStyle())
-                    .disabled(viewModel.paneVisibility.isNotesListVisible && !viewModel.paneVisibility.canFold(.notesList))
-                    .help(viewModel.paneVisibility.isNotesListVisible ? "Fold Notes & Search Pane (⌥⌘1)" : "Expand Notes & Search Pane (⌥⌘1)")
-                    .accessibilityLabel(viewModel.paneVisibility.isNotesListVisible ? "Fold Notes & Search Pane" : "Expand Notes & Search Pane")
+                ToolbarItem(placement: .automatic) {
+                    HStack(spacing: 8) {
+                        Toggle(isOn: Binding(
+                            get: { viewModel.paneVisibility.isNotesListVisible },
+                            set: { viewModel.setWorkspacePaneVisible($0, for: .notesList) }
+                        )) {
+                            Label("Notes & Search", systemImage: "list.bullet.rectangle")
+                        }
+                        .toggleStyle(MonochromeToggleButtonStyle())
+                        .disabled(viewModel.paneVisibility.isNotesListVisible && !viewModel.paneVisibility.canFold(.notesList))
+                        .help(viewModel.paneVisibility.isNotesListVisible ? "Fold Notes & Search Pane (⌥⌘1)" : "Expand Notes & Search Pane (⌥⌘1)")
+                        .accessibilityLabel(viewModel.paneVisibility.isNotesListVisible ? "Fold Notes & Search Pane" : "Expand Notes & Search Pane")
 
-                    Toggle(isOn: Binding(
-                        get: { viewModel.paneVisibility.isConversationVisible },
-                        set: { viewModel.setWorkspacePaneVisible($0, for: .conversation) }
-                    )) {
-                        Label("Conversation", systemImage: "text.bubble")
-                    }
-                    .toggleStyle(MonochromeToggleButtonStyle())
-                    .disabled(viewModel.paneVisibility.isConversationVisible && !viewModel.paneVisibility.canFold(.conversation))
-                    .help(viewModel.paneVisibility.isConversationVisible ? "Fold Conversation Pane (⌥⌘2)" : "Expand Conversation Pane (⌥⌘2)")
-                    .accessibilityLabel(viewModel.paneVisibility.isConversationVisible ? "Fold Conversation Pane" : "Expand Conversation Pane")
+                        Toggle(isOn: Binding(
+                            get: { viewModel.paneVisibility.isConversationVisible },
+                            set: { viewModel.setWorkspacePaneVisible($0, for: .conversation) }
+                        )) {
+                            Label("Conversation", systemImage: "text.bubble")
+                        }
+                        .toggleStyle(MonochromeToggleButtonStyle())
+                        .disabled(viewModel.paneVisibility.isConversationVisible && !viewModel.paneVisibility.canFold(.conversation))
+                        .help(viewModel.paneVisibility.isConversationVisible ? "Fold Conversation Pane (⌥⌘2)" : "Expand Conversation Pane (⌥⌘2)")
+                        .accessibilityLabel(viewModel.paneVisibility.isConversationVisible ? "Fold Conversation Pane" : "Expand Conversation Pane")
 
-                    Toggle(isOn: Binding(
-                        get: { viewModel.paneVisibility.isInspectorVisible },
-                        set: { viewModel.setWorkspacePaneVisible($0, for: .inspector) }
-                    )) {
-                        Label("Inspector", systemImage: "sidebar.right")
+                        Toggle(isOn: Binding(
+                            get: { viewModel.paneVisibility.isInspectorVisible },
+                            set: { viewModel.setWorkspacePaneVisible($0, for: .inspector) }
+                        )) {
+                            Label("Inspector", systemImage: "sidebar.right")
+                        }
+                        .toggleStyle(MonochromeToggleButtonStyle())
+                        .disabled(viewModel.paneVisibility.isInspectorVisible && !viewModel.paneVisibility.canFold(.inspector))
+                        .help(viewModel.paneVisibility.isInspectorVisible ? "Fold Inspector Pane (⌥⌘3)" : "Expand Inspector Pane (⌥⌘3)")
+                        .accessibilityLabel(viewModel.paneVisibility.isInspectorVisible ? "Fold Inspector Pane" : "Expand Inspector Pane")
                     }
-                    .toggleStyle(MonochromeToggleButtonStyle())
-                    .disabled(viewModel.paneVisibility.isInspectorVisible && !viewModel.paneVisibility.canFold(.inspector))
-                    .help(viewModel.paneVisibility.isInspectorVisible ? "Fold Inspector Pane (⌥⌘3)" : "Expand Inspector Pane (⌥⌘3)")
-                    .accessibilityLabel(viewModel.paneVisibility.isInspectorVisible ? "Fold Inspector Pane" : "Expand Inspector Pane")
+                    .labelStyle(.iconOnly)
+                    .padding(.horizontal, 2)
                 }
             }
         }
