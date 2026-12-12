@@ -1429,7 +1429,7 @@ struct SheafmarkMainWindowView: View {
                 if viewModel.paneVisibility.isNotesListVisible {
                     VStack(alignment: .leading, spacing: 8) {
                         HStack(spacing: 6) {
-                            TextField("Vault Search (e.g. has:tag, is:untagged, (a OR b) -draft)", text: $viewModel.vaultSearchQuery)
+                            TextField("", text: $viewModel.vaultSearchQuery)
                                 .textFieldStyle(.roundedBorder)
                                 .focused($isVaultSearchFocused)
                                 .onExitCommand {
