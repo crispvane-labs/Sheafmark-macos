@@ -25,6 +25,25 @@ final class SheafmarkAppearanceSettingsTests: XCTestCase {
         XCTAssertFalse(lightMode.effectiveIsDarkMode(systemIsDark: false))
     }
 
+    func testMonochromeBlackWhitePaletteTokensKeepOnlyBlueAccentAndCrispOutlines() {
+        let lightPalette = AppAppearanceMode.light.resolvedMonochromePalette(systemIsDark: true)
+        XCTAssertFalse(lightPalette.isDarkMode)
+        XCTAssertEqual(lightPalette.surfaceWhiteChannel, 1.0)
+        XCTAssertEqual(lightPalette.foregroundWhiteChannel, 0.0)
+        XCTAssertGreaterThanOrEqual(lightPalette.primaryOutlineOpacity, 0.8)
+        XCTAssertEqual(lightPalette.accentColorName, "blue")
+
+        let darkPalette = AppAppearanceMode.dark.resolvedMonochromePalette(systemIsDark: false)
+        XCTAssertTrue(darkPalette.isDarkMode)
+        XCTAssertEqual(darkPalette.surfaceWhiteChannel, 0.0)
+        XCTAssertEqual(darkPalette.foregroundWhiteChannel, 1.0)
+        XCTAssertGreaterThanOrEqual(darkPalette.primaryOutlineOpacity, 0.8)
+        XCTAssertEqual(darkPalette.accentColorName, "blue")
+
+        XCTAssertEqual(AppAppearanceMode.system.resolvedMonochromePalette(systemIsDark: true), .dark)
+        XCTAssertEqual(AppAppearanceMode.system.resolvedMonochromePalette(systemIsDark: false), .light)
+    }
+
     func testWorkspaceSettingsStorePersistsAppearanceModeAndMigratesLegacyPayloads() throws {
         let suiteName = "au.com.sheafmark.tests.appearance.\(UUID().uuidString)"
         guard let defaults = UserDefaults(suiteName: suiteName) else {

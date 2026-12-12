@@ -38,6 +38,44 @@ public enum AppAppearanceMode: String, Codable, Sendable, CaseIterable, Identifi
     public static func fromDarkModeToggle(_ isDarkModeEnabled: Bool) -> AppAppearanceMode {
         isDarkModeEnabled ? .dark : .light
     }
+
+    /// Resolves the strict monochrome Black/White + Blue Accent palette for Light or Dark mode.
+    public func resolvedMonochromePalette(systemIsDark: Bool) -> MonochromePaletteTokens {
+        effectiveIsDarkMode(systemIsDark: systemIsDark) ? .dark : .light
+    }
+}
+
+/// Pure Black/White surface, foreground, and outline tokens for Light and Dark modes, keeping only blue interactive accents as blue.
+public struct MonochromePaletteTokens: Sendable, Equatable {
+    public let isDarkMode: Bool
+    /// Normalized sRGB channel (`1.0` = pure white, `0.0` = pure black).
+    public let surfaceWhiteChannel: Double
+    /// Normalized sRGB channel (`0.0` = pure black, `1.0` = pure white).
+    public let foregroundWhiteChannel: Double
+    public let secondaryForegroundOpacity: Double
+    public let primaryOutlineOpacity: Double
+    public let subtleOutlineOpacity: Double
+    public let accentColorName: String
+
+    public static let light = MonochromePaletteTokens(
+        isDarkMode: false,
+        surfaceWhiteChannel: 1.0,
+        foregroundWhiteChannel: 0.0,
+        secondaryForegroundOpacity: 0.78,
+        primaryOutlineOpacity: 0.85,
+        subtleOutlineOpacity: 0.32,
+        accentColorName: "blue"
+    )
+
+    public static let dark = MonochromePaletteTokens(
+        isDarkMode: true,
+        surfaceWhiteChannel: 0.0,
+        foregroundWhiteChannel: 1.0,
+        secondaryForegroundOpacity: 0.80,
+        primaryOutlineOpacity: 0.85,
+        subtleOutlineOpacity: 0.38,
+        accentColorName: "blue"
+    )
 }
 
 /// Persists non-secret workspace preferences in `UserDefaults` (`PrivacyInfo.xcprivacy` required-reason `CA92.1`).

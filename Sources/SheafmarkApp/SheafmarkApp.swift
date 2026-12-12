@@ -67,6 +67,7 @@ struct SheafmarkApp: App {
             SheafmarkMainWindowView(viewModel: workspaceState)
                 .frame(minWidth: 960, minHeight: 640)
                 .preferredColorScheme(workspaceState.preferredSwiftUIColorScheme)
+                .tint(.blue)
                 .onAppear {
                     workspaceState.applyNativeMacOSAppearance()
                 }
@@ -376,7 +377,7 @@ final class WorkspaceViewModel {
         persistPreferences()
     }
 
-    func applyNativeMacOSAppearance() {
+    func applyNativeMacOSAppearance(resolvedSystemIsDark: Bool? = nil) {
         let targetAppearance: NSAppearance?
         switch appearanceMode {
         case .system:
@@ -386,9 +387,14 @@ final class WorkspaceViewModel {
         case .dark:
             targetAppearance = NSAppearance(named: .darkAqua)
         }
+        let effectiveDark = appearanceMode.effectiveIsDarkMode(
+            systemIsDark: resolvedSystemIsDark ?? systemIsCurrentlyDark
+        )
+        let windowBackground: NSColor = effectiveDark ? .black : .white
         NSApp?.appearance = targetAppearance
         for window in NSApp?.windows ?? [] {
             window.appearance = targetAppearance
+            window.backgroundColor = windowBackground
         }
     }
 
@@ -1377,9 +1383,139 @@ final class WorkspaceViewModel {
     }
 }
 
+// MARK: - Pure Black/White + Blue Accent Monochrome Theme & Readability Outlines
+
+struct SheafmarkMonochromeTheme {
+    let tokens: MonochromePaletteTokens
+
+    init(colorScheme: ColorScheme) {
+        self.tokens = (colorScheme == .dark) ? .dark : .light
+    }
+
+    var surface: Color {
+        tokens.isDarkMode ? .black : .white
+    }
+
+    var foreground: Color {
+        tokens.isDarkMode ? .white : .black
+    }
+
+    var secondaryForeground: Color {
+        foreground.opacity(tokens.secondaryForegroundOpacity)
+    }
+
+    var outline: Color {
+        foreground.opacity(tokens.primaryOutlineOpacity)
+    }
+
+    var subtleOutline: Color {
+        foreground.opacity(tokens.subtleOutlineOpacity)
+    }
+
+    var accentBlue: Color {
+        .blue
+    }
+}
+
+struct MonochromeOutlinedButtonStyle: ButtonStyle {
+    @Environment(\.colorScheme) private var colorScheme
+    @Environment(\.isEnabled) private var isEnabled
+    var lineWidth: CGFloat = 1
+    var prominentWeight: Bool = false
+
+    func makeBody(configuration: Configuration) -> some View {
+        let theme = SheafmarkMonochromeTheme(colorScheme: colorScheme)
+        configuration.label
+            .font(prominentWeight ? .body.weight(.semibold) : .body)
+            .foregroundStyle(theme.foreground.opacity(isEnabled ? 1.0 : 0.45))
+            .padding(.horizontal, 10)
+            .padding(.vertical, 4)
+            .background(theme.surface)
+            .clipShape(RoundedRectangle(cornerRadius: 6))
+            .overlay(
+                RoundedRectangle(cornerRadius: 6)
+                    .stroke(
+                        theme.outline.opacity(isEnabled ? (configuration.isPressed ? 1.0 : 0.85) : 0.35),
+                        lineWidth: configuration.isPressed ? lineWidth + 0.5 : lineWidth
+                    )
+            )
+            .opacity(configuration.isPressed ? 0.78 : 1.0)
+    }
+}
+
+struct MonochromeToggleButtonStyle: ToggleStyle {
+    @Environment(\.colorScheme) private var colorScheme
+    @Environment(\.isEnabled) private var isEnabled
+
+    func makeBody(configuration: Configuration) -> some View {
+        let theme = SheafmarkMonochromeTheme(colorScheme: colorScheme)
+        Button {
+            configuration.isOn.toggle()
+        } label: {
+            configuration.label
+                .foregroundStyle(configuration.isOn ? Color.white : theme.foreground)
+                .padding(.horizontal, 10)
+                .padding(.vertical, 4)
+                .background(configuration.isOn ? theme.accentBlue : theme.surface)
+                .clipShape(RoundedRectangle(cornerRadius: 6))
+                .overlay(
+                    RoundedRectangle(cornerRadius: 6)
+                        .stroke(
+                            configuration.isOn ? theme.accentBlue : theme.outline,
+                            lineWidth: 1
+                        )
+                )
+        }
+        .buttonStyle(.plain)
+        .opacity(isEnabled ? 1.0 : 0.45)
+    }
+}
+
+struct MonochromeDivider: View {
+    @Environment(\.colorScheme) private var colorScheme
+
+    var body: some View {
+        let theme = SheafmarkMonochromeTheme(colorScheme: colorScheme)
+        Rectangle()
+            .fill(theme.subtleOutline)
+            .frame(height: 1)
+    }
+}
+
+private extension View {
+    func monochromeFieldOutline(_ theme: SheafmarkMonochromeTheme) -> some View {
+        self
+            .textFieldStyle(.plain)
+            .foregroundStyle(theme.foreground)
+            .padding(.horizontal, 8)
+            .padding(.vertical, 6)
+            .background(theme.surface)
+            .clipShape(RoundedRectangle(cornerRadius: 6))
+            .overlay(
+                RoundedRectangle(cornerRadius: 6)
+                    .stroke(theme.outline, lineWidth: 1)
+            )
+    }
+
+    func monochromeCardOutline(_ theme: SheafmarkMonochromeTheme, subtle: Bool = false) -> some View {
+        self
+            .background(theme.surface)
+            .clipShape(RoundedRectangle(cornerRadius: 6))
+            .overlay(
+                RoundedRectangle(cornerRadius: 6)
+                    .stroke(subtle ? theme.subtleOutline : theme.outline, lineWidth: 1)
+            )
+    }
+}
+
 struct SheafmarkMainWindowView: View {
     @Bindable var viewModel: WorkspaceViewModel
     @FocusState private var isVaultSearchFocused: Bool
+    @Environment(\.colorScheme) private var colorScheme
+
+    private var theme: SheafmarkMonochromeTheme {
+        SheafmarkMonochromeTheme(colorScheme: colorScheme)
+    }
 
     var body: some View {
         NavigationSplitView {
@@ -1404,24 +1540,36 @@ struct SheafmarkMainWindowView: View {
                         }
                     }
                 }
+                .scrollContentBackground(.hidden)
+                .background(theme.surface)
+                .foregroundStyle(theme.foreground)
                 .navigationTitle("Sheafmark")
 
-                Divider()
+                MonochromeDivider()
 
                 VStack(spacing: 6) {
                     Button("+ New Project Folder") {
                         viewModel.createNewProjectFolder()
                     }
+                    .buttonStyle(MonochromeOutlinedButtonStyle())
                     .frame(maxWidth: .infinity, minHeight: 28)
                     .accessibilityLabel("Create New Project Folder")
 
                     Button("Reveal Vault Folder in Finder") {
                         viewModel.revealVaultInFinder()
                     }
+                    .buttonStyle(MonochromeOutlinedButtonStyle())
                     .frame(maxWidth: .infinity, minHeight: 28)
                     .accessibilityLabel("Reveal Vault Folder in Finder")
                 }
                 .padding(8)
+                .background(theme.surface)
+            }
+            .background(theme.surface)
+            .overlay(alignment: .trailing) {
+                Rectangle()
+                    .fill(theme.subtleOutline)
+                    .frame(width: 1)
             }
             .navigationSplitViewColumnWidth(min: 170, ideal: 195, max: 260)
         } detail: {
@@ -1430,7 +1578,7 @@ struct SheafmarkMainWindowView: View {
                     VStack(alignment: .leading, spacing: 8) {
                         HStack(spacing: 6) {
                             TextField("", text: $viewModel.vaultSearchQuery)
-                                .textFieldStyle(.roundedBorder)
+                                .monochromeFieldOutline(theme)
                                 .focused($isVaultSearchFocused)
                                 .onExitCommand {
                                     if !viewModel.vaultSearchQuery.isEmpty {
@@ -1443,6 +1591,7 @@ struct SheafmarkMainWindowView: View {
                                 Button("Clear") {
                                     viewModel.vaultSearchQuery = ""
                                 }
+                                .buttonStyle(MonochromeOutlinedButtonStyle())
                                 .frame(minHeight: 24)
                                 .accessibilityLabel("Clear Vault Search Query")
                             }
@@ -1454,8 +1603,11 @@ struct SheafmarkMainWindowView: View {
 
                         ForEach(viewModel.searchOperatorNotices, id: \.self) { notice in
                             Text(notice)
-                                .font(.caption)
-                                .foregroundStyle(.orange)
+                                .font(.caption.weight(.medium))
+                                .foregroundStyle(theme.foreground)
+                                .padding(6)
+                                .frame(maxWidth: .infinity, alignment: .leading)
+                                .monochromeCardOutline(theme)
                                 .padding(.horizontal, 10)
                         }
 
@@ -1463,6 +1615,7 @@ struct SheafmarkMainWindowView: View {
                             Button("Deep Research Folder") {
                                 viewModel.runDeepResearchOnSelectedFolder()
                             }
+                            .buttonStyle(MonochromeOutlinedButtonStyle())
                             .frame(minHeight: 28)
                             .accessibilityLabel("Run Deep Research Across Selected Project Folder")
 
@@ -1470,38 +1623,64 @@ struct SheafmarkMainWindowView: View {
                                 Button("Refresh Index") {
                                     viewModel.rebuildDerivedMemoryMarkdownIndex()
                                 }
+                                .buttonStyle(MonochromeOutlinedButtonStyle())
                                 .frame(minHeight: 28)
                                 .accessibilityLabel("Refresh AI Memories Markdown Overview")
 
                                 Button("Export CSV") {
                                     viewModel.exportOptionalCatalogCSV()
                                 }
+                                .buttonStyle(MonochromeOutlinedButtonStyle())
                                 .frame(minHeight: 28)
                                 .accessibilityLabel("Export Optional Disposable CSV Overview")
                             }
                         }
                         .padding(.horizontal, 10)
 
+                        MonochromeDivider()
+                            .padding(.horizontal, 10)
+
                         List {
                             if viewModel.visibleNotesInSelectedFolder.isEmpty {
                                 if !viewModel.vaultSearchQuery.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
                                     Text("No matching conversations or notes — press Esc to clear search.")
-                                        .foregroundStyle(.secondary)
+                                        .foregroundStyle(theme.secondaryForeground)
+                                        .listRowBackground(theme.surface)
                                 } else {
                                     Text("No notes yet — press ⌘N to start a conversation.")
-                                        .foregroundStyle(.secondary)
+                                        .foregroundStyle(theme.secondaryForeground)
+                                        .listRowBackground(theme.surface)
                                 }
                             } else {
                                 ForEach(viewModel.visibleNotesInSelectedFolder, id: \.noteID) { record in
+                                    let isSelected = viewModel.selectedNoteRecord?.noteID == record.noteID
                                     Button(record.title) {
                                         viewModel.selectNote(record)
                                     }
                                     .buttonStyle(.plain)
+                                    .foregroundStyle(isSelected ? Color.white : theme.foreground)
+                                    .padding(.horizontal, 8)
+                                    .padding(.vertical, 5)
                                     .frame(maxWidth: .infinity, minHeight: 28, alignment: .leading)
+                                    .background(isSelected ? theme.accentBlue : theme.surface)
+                                    .clipShape(RoundedRectangle(cornerRadius: 5))
+                                    .overlay(
+                                        RoundedRectangle(cornerRadius: 5)
+                                            .stroke(isSelected ? theme.accentBlue : theme.subtleOutline, lineWidth: 1)
+                                    )
+                                    .listRowBackground(theme.surface)
                                     .accessibilityLabel("Open Note \(record.title)")
                                 }
                             }
                         }
+                        .scrollContentBackground(.hidden)
+                        .background(theme.surface)
+                    }
+                    .background(theme.surface)
+                    .overlay(alignment: .trailing) {
+                        Rectangle()
+                            .fill(theme.subtleOutline)
+                            .frame(width: 1)
                     }
                     .frame(
                         minWidth: 200,
@@ -1530,50 +1709,57 @@ struct SheafmarkMainWindowView: View {
                             Button("Switch Folder…") {
                                 viewModel.switchVaultFolder()
                             }
+                            .buttonStyle(MonochromeOutlinedButtonStyle())
                             .frame(minHeight: 28)
                             .accessibilityLabel("Switch Local Vault Storage Folder")
 
                             Button("Settings") {
                                 viewModel.showingSettingsSheet = true
                             }
+                            .buttonStyle(MonochromeOutlinedButtonStyle())
                             .frame(minHeight: 28)
                             .accessibilityLabel("Open Sheafmark Settings")
                         }
 
                         Text("AI Workspace Notice: Responses are generated by your selected AI model and are not clinical, legal, or financial advice.")
                             .font(.caption)
-                            .foregroundStyle(.secondary)
+                            .foregroundStyle(theme.secondaryForeground)
                             .accessibilityLabel("AI Interaction Disclosure")
 
                         if let banner = viewModel.statusBanner {
                             Text(banner)
                                 .font(.callout)
+                                .foregroundStyle(theme.foreground)
                                 .padding(8)
                                 .frame(maxWidth: .infinity, alignment: .leading)
-                                .background(.quaternary)
-                                .clipShape(RoundedRectangle(cornerRadius: 6))
+                                .monochromeCardOutline(theme)
                         }
 
                         ScrollView {
                             if viewModel.activeNoteBodyPreview.isEmpty {
                                 Text("Select a note or type a message below to begin.")
-                                    .foregroundStyle(.secondary)
+                                    .foregroundStyle(theme.secondaryForeground)
                                     .frame(maxWidth: .infinity, alignment: .leading)
+                                    .padding(10)
                             } else {
                                 FormattedMarkdownDocumentView(markdown: viewModel.activeNoteBodyPreview)
+                                    .padding(10)
                             }
                         }
+                        .frame(maxWidth: .infinity, maxHeight: .infinity)
+                        .monochromeCardOutline(theme, subtle: true)
 
                         // Pure Text Composer Only (Zero Microphone / Voice UI per Canonical v3.1; >= 28 pt WCAG 2.2 AA controls).
                         HStack(spacing: 8) {
                             Button("+ File / + Folder") {
                                 viewModel.presentAttachmentPicker()
                             }
+                            .buttonStyle(MonochromeOutlinedButtonStyle())
                             .frame(minHeight: 28)
                             .accessibilityLabel("Attach Files or Add Folders")
 
                             TextField("Type a message (use 'search:' on a new line for search operators)…", text: $viewModel.promptDraft)
-                                .textFieldStyle(.roundedBorder)
+                                .monochromeFieldOutline(theme)
                                 .onSubmit {
                                     viewModel.submitPromptPreview()
                                 }
@@ -1582,6 +1768,7 @@ struct SheafmarkMainWindowView: View {
                             Button("Review Send") {
                                 viewModel.showingRedactionPreview = true
                             }
+                            .buttonStyle(MonochromeOutlinedButtonStyle())
                             .frame(minHeight: 28)
                             .disabled(viewModel.isCloudPrivateFolder || viewModel.promptDraft.isEmpty || viewModel.isSendingTurn)
                             .accessibilityLabel("Review Redacted Payload Before Sending")
@@ -1590,24 +1777,35 @@ struct SheafmarkMainWindowView: View {
                                 Button("Stop") {
                                     viewModel.cancelActiveSend()
                                 }
+                                .buttonStyle(MonochromeOutlinedButtonStyle(lineWidth: 1.5, prominentWeight: true))
                                 .frame(minHeight: 28)
                                 .accessibilityLabel("Stop Active AI Request")
                             } else {
                                 Button("Send") {
                                     viewModel.submitPromptPreview()
                                 }
+                                .buttonStyle(MonochromeOutlinedButtonStyle(lineWidth: 1.5, prominentWeight: true))
                                 .frame(minHeight: 28)
                                 .disabled(viewModel.promptDraft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
                                 .accessibilityLabel("Send Message Prompt")
                             }
 
                             Toggle("Deep Research", isOn: $viewModel.isDeepResearchEnabled)
-                                .toggleStyle(.button)
+                                .toggleStyle(MonochromeToggleButtonStyle())
                                 .frame(minHeight: 28)
                                 .accessibilityLabel("Toggle Deep Research Mode")
                         }
                     }
                     .padding()
+                    .background(theme.surface)
+                    .foregroundStyle(theme.foreground)
+                    .overlay(alignment: .trailing) {
+                        if viewModel.paneVisibility.isInspectorVisible {
+                            Rectangle()
+                                .fill(theme.subtleOutline)
+                                .frame(width: 1)
+                        }
+                    }
                     .frame(minWidth: 320, idealWidth: 460, maxWidth: .infinity, maxHeight: .infinity)
                 }
 
@@ -1617,6 +1815,7 @@ struct SheafmarkMainWindowView: View {
                             VStack(alignment: .leading, spacing: 6) {
                                 Text("Instructions Scope")
                                     .font(.subheadline.weight(.semibold))
+                                    .foregroundStyle(theme.foreground)
 
                                 Picker("Instructions Scope", selection: $viewModel.inspectorScope) {
                                     ForEach(InspectorInstructionScope.allCases) { scope in
@@ -1630,14 +1829,11 @@ struct SheafmarkMainWindowView: View {
 
                                 TextEditor(text: $viewModel.scopedInstructionText)
                                     .font(.body)
+                                    .foregroundStyle(theme.foreground)
+                                    .scrollContentBackground(.hidden)
                                     .frame(minHeight: 84, maxHeight: 140)
-                                    .padding(4)
-                                    .background(Color(nsColor: .textBackgroundColor))
-                                    .clipShape(RoundedRectangle(cornerRadius: 6))
-                                    .overlay(
-                                        RoundedRectangle(cornerRadius: 6)
-                                            .stroke(Color(nsColor: .separatorColor), lineWidth: 1)
-                                    )
+                                    .padding(6)
+                                    .monochromeCardOutline(theme)
                                     .accessibilityLabel("Natural Language Custom Instructions")
 
                                 HStack(spacing: 8) {
@@ -1645,19 +1841,20 @@ struct SheafmarkMainWindowView: View {
                                         ? "Saved: \(viewModel.scopedInstructionRelativePath)"
                                         : "Target: \(viewModel.scopedInstructionRelativePath)")
                                         .font(.caption2)
-                                        .foregroundStyle(.secondary)
+                                        .foregroundStyle(theme.secondaryForeground)
                                         .lineLimit(1)
                                         .truncationMode(.middle)
                                     Spacer()
                                     Button("Save Instructions") {
                                         viewModel.saveScopedInstructionToVault()
                                     }
+                                    .buttonStyle(MonochromeOutlinedButtonStyle())
                                     .frame(minHeight: 28)
                                     .accessibilityLabel("Save Scoped Instructions to Vault")
                                 }
                             }
 
-                            Divider()
+                            MonochromeDivider()
 
                             VStack(alignment: .leading, spacing: 4) {
                                 Toggle("Cloud-Private Folder", isOn: Binding(
@@ -1670,15 +1867,16 @@ struct SheafmarkMainWindowView: View {
                                     ? "Inherited from a parent folder's _project.md — remains strictly on this Mac and never enters EgressGate."
                                     : "Cloud-Private folders are saved in _project.md, remain strictly on this Mac, and never enter EgressGate.")
                                     .font(.caption)
-                                    .foregroundStyle(.secondary)
+                                    .foregroundStyle(theme.secondaryForeground)
                                     .fixedSize(horizontal: false, vertical: true)
                             }
 
-                            Divider()
+                            MonochromeDivider()
 
                             VStack(alignment: .leading, spacing: 6) {
                                 Text("Catalogue Scheme")
                                     .font(.subheadline.weight(.semibold))
+                                    .foregroundStyle(theme.foreground)
                                 Picker("Catalogue Scheme", selection: $viewModel.activeClassificationScheme) {
                                     Text("LCC (Default)").tag(ClassificationScheme.lcc)
                                     Text("1876 Decimal").tag(ClassificationScheme.decimal1876PD)
@@ -1689,48 +1887,59 @@ struct SheafmarkMainWindowView: View {
                                 .accessibilityLabel("Catalogue Scheme")
                                 Text("Sentence-First 4-Tier Memory Hierarchy: Sentence in Encapsulated Paragraph -> Surrounding Paragraphs -> Entire Note -> Entire Dataset (\(viewModel.sentenceMemoryCount) sentence memories • \(viewModel.lastMemoryAnalysisOriginLabel)).")
                                     .font(.caption2)
-                                    .foregroundStyle(.secondary)
+                                    .foregroundStyle(theme.secondaryForeground)
                                     .fixedSize(horizontal: false, vertical: true)
                             }
 
-                            Divider()
+                            MonochromeDivider()
 
                             VStack(alignment: .leading, spacing: 8) {
                                 Text("References (+ URL)")
                                     .font(.subheadline.weight(.semibold))
+                                    .foregroundStyle(theme.foreground)
                                 TextField("https://…", text: $viewModel.referenceURLInput)
-                                    .textFieldStyle(.roundedBorder)
+                                    .monochromeFieldOutline(theme)
                                     .accessibilityLabel("Reference URL Input")
                                 Button("+ Add Reference URL") {
                                     viewModel.addReferenceURLRow()
                                 }
+                                .buttonStyle(MonochromeOutlinedButtonStyle())
                                 .frame(maxWidth: .infinity, minHeight: 28)
                                 Text(viewModel.isWebGroundingEnabledViaURL ? "Web Search: ON (Provider Tool)" : "Web Search: OFF (Vault Only)")
                                     .font(.caption)
-                                    .foregroundStyle(.secondary)
+                                    .foregroundStyle(theme.secondaryForeground)
                                 ForEach(viewModel.activeReferenceURLs, id: \.self) { url in
                                     HStack(spacing: 6) {
                                         Text(url)
                                             .font(.caption2)
+                                            .foregroundStyle(theme.foreground)
                                             .lineLimit(1)
                                             .truncationMode(.middle)
                                         Spacer()
                                         Button("Remove") {
                                             viewModel.removeReferenceURL(url)
                                         }
+                                        .buttonStyle(MonochromeOutlinedButtonStyle())
                                         .frame(minHeight: 24)
                                     }
+                                    .padding(6)
+                                    .monochromeCardOutline(theme, subtle: true)
                                 }
                             }
 
                             if !viewModel.attachedItemDescriptions.isEmpty {
-                                Divider()
+                                MonochromeDivider()
                                 VStack(alignment: .leading, spacing: 6) {
                                     Text("Attachments (In-Place)")
                                         .font(.subheadline.weight(.semibold))
+                                        .foregroundStyle(theme.foreground)
                                     ForEach(viewModel.attachedItemDescriptions, id: \.self) { item in
                                         Text(item)
                                             .font(.caption2)
+                                            .foregroundStyle(theme.foreground)
+                                            .padding(6)
+                                            .frame(maxWidth: .infinity, alignment: .leading)
+                                            .monochromeCardOutline(theme, subtle: true)
                                             .fixedSize(horizontal: false, vertical: true)
                                     }
                                 }
@@ -1739,6 +1948,8 @@ struct SheafmarkMainWindowView: View {
                         .padding(14)
                         .frame(maxWidth: .infinity, alignment: .leading)
                     }
+                    .background(theme.surface)
+                    .foregroundStyle(theme.foreground)
                     .frame(
                         minWidth: 260,
                         idealWidth: 300,
@@ -1747,6 +1958,7 @@ struct SheafmarkMainWindowView: View {
                     )
                 }
             }
+            .background(theme.surface)
             .navigationTitle(viewModel.selectedFolderPath.components(separatedBy: "/").last ?? "Sheafmark")
             .toolbar {
                 ToolbarItemGroup(placement: .automatic) {
@@ -1756,7 +1968,7 @@ struct SheafmarkMainWindowView: View {
                     )) {
                         Label("Notes & Search", systemImage: "list.bullet.rectangle")
                     }
-                    .toggleStyle(.button)
+                    .toggleStyle(MonochromeToggleButtonStyle())
                     .disabled(viewModel.paneVisibility.isNotesListVisible && !viewModel.paneVisibility.canFold(.notesList))
                     .help(viewModel.paneVisibility.isNotesListVisible ? "Fold Notes & Search Pane (⌥⌘1)" : "Expand Notes & Search Pane (⌥⌘1)")
                     .accessibilityLabel(viewModel.paneVisibility.isNotesListVisible ? "Fold Notes & Search Pane" : "Expand Notes & Search Pane")
@@ -1767,7 +1979,7 @@ struct SheafmarkMainWindowView: View {
                     )) {
                         Label("Conversation", systemImage: "text.bubble")
                     }
-                    .toggleStyle(.button)
+                    .toggleStyle(MonochromeToggleButtonStyle())
                     .disabled(viewModel.paneVisibility.isConversationVisible && !viewModel.paneVisibility.canFold(.conversation))
                     .help(viewModel.paneVisibility.isConversationVisible ? "Fold Conversation Pane (⌥⌘2)" : "Expand Conversation Pane (⌥⌘2)")
                     .accessibilityLabel(viewModel.paneVisibility.isConversationVisible ? "Fold Conversation Pane" : "Expand Conversation Pane")
@@ -1778,12 +1990,18 @@ struct SheafmarkMainWindowView: View {
                     )) {
                         Label("Inspector", systemImage: "sidebar.right")
                     }
-                    .toggleStyle(.button)
+                    .toggleStyle(MonochromeToggleButtonStyle())
                     .disabled(viewModel.paneVisibility.isInspectorVisible && !viewModel.paneVisibility.canFold(.inspector))
                     .help(viewModel.paneVisibility.isInspectorVisible ? "Fold Inspector Pane (⌥⌘3)" : "Expand Inspector Pane (⌥⌘3)")
                     .accessibilityLabel(viewModel.paneVisibility.isInspectorVisible ? "Fold Inspector Pane" : "Expand Inspector Pane")
                 }
             }
+        }
+        .background(theme.surface)
+        .foregroundStyle(theme.foreground)
+        .tint(.blue)
+        .onChange(of: colorScheme) { _, newScheme in
+            viewModel.applyNativeMacOSAppearance(resolvedSystemIsDark: newScheme == .dark)
         }
         .onChange(of: viewModel.inspectorScope) { _, _ in
             viewModel.loadScopedInstructionAndPrivacyFromVault()
@@ -1803,28 +2021,35 @@ struct SheafmarkMainWindowView: View {
                 HStack {
                     Text(sheet.windowTitle)
                         .font(.headline)
+                        .foregroundStyle(theme.foreground)
                     Spacer()
                     Button("Close") {
                         viewModel.activeDocSheet = nil
                     }
+                    .buttonStyle(MonochromeOutlinedButtonStyle())
                     .frame(minWidth: 44, minHeight: 28)
                     .accessibilityLabel("Close Documentation Sheet")
                 }
-                Divider()
+                MonochromeDivider()
                 ScrollView {
                     FormattedMarkdownDocumentView(
                         markdown: Self.loadBundledSheetMarkdown(for: sheet),
                         suppressLeadingTitleMatching: sheet.windowTitle
                     )
-                    .padding(.vertical, 4)
+                    .padding(10)
                 }
+                .monochromeCardOutline(theme, subtle: true)
             }
             .padding(20)
+            .background(theme.surface)
+            .foregroundStyle(theme.foreground)
+            .tint(.blue)
             .frame(minWidth: 640, minHeight: 460)
             .preferredColorScheme(viewModel.preferredSwiftUIColorScheme)
         }
         .sheet(isPresented: $viewModel.showingSettingsSheet) {
             SheafmarkSettingsSheetView(viewModel: viewModel)
+                .tint(.blue)
                 .preferredColorScheme(viewModel.preferredSwiftUIColorScheme)
         }
         .sheet(isPresented: $viewModel.showingRedactionPreview) {
@@ -1834,13 +2059,13 @@ struct SheafmarkMainWindowView: View {
                     .font(.headline)
                 Text(preview.limitationNotice)
                     .font(.caption)
-                    .foregroundStyle(.secondary)
+                    .foregroundStyle(theme.secondaryForeground)
                 ScrollView {
                     Text(preview.redactedText.isEmpty ? "(Empty prompt)" : preview.redactedText)
+                        .foregroundStyle(theme.foreground)
                         .frame(maxWidth: .infinity, alignment: .leading)
                         .padding(10)
-                        .background(.quaternary)
-                        .clipShape(RoundedRectangle(cornerRadius: 6))
+                        .monochromeCardOutline(theme)
                         .textSelection(.enabled)
                 }
                 HStack {
@@ -1848,6 +2073,7 @@ struct SheafmarkMainWindowView: View {
                     Button("Close Preview") {
                         viewModel.showingRedactionPreview = false
                     }
+                    .buttonStyle(MonochromeOutlinedButtonStyle())
                     .frame(minWidth: 64, minHeight: 28)
 
                     Button(viewModel.isDeepResearchEnabled ? "Run Deep Research" : "Approve & Send") {
@@ -1858,11 +2084,15 @@ struct SheafmarkMainWindowView: View {
                             viewModel.submitPromptPreview()
                         }
                     }
+                    .buttonStyle(MonochromeOutlinedButtonStyle(lineWidth: 1.5, prominentWeight: true))
                     .frame(minWidth: 110, minHeight: 28)
                     .disabled(viewModel.promptDraft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty && !viewModel.isDeepResearchEnabled)
                 }
             }
             .padding(20)
+            .background(theme.surface)
+            .foregroundStyle(theme.foreground)
+            .tint(.blue)
             .frame(minWidth: 540, minHeight: 340)
             .preferredColorScheme(viewModel.preferredSwiftUIColorScheme)
         }
@@ -1880,20 +2110,25 @@ struct SheafmarkMainWindowView: View {
                         .font(.headline)
                     Text(notice.limitationNote)
                         .font(.caption)
-                        .foregroundStyle(.secondary)
+                        .foregroundStyle(theme.secondaryForeground)
                     HStack {
                         Spacer()
                         Button("Cancel") {
                             viewModel.pendingCrisisNotice = nil
                         }
+                        .buttonStyle(MonochromeOutlinedButtonStyle())
                         .frame(minWidth: 64, minHeight: 28)
                         Button("Continue Sending") {
                             viewModel.approvePendingCrisisAndContinue()
                         }
+                        .buttonStyle(MonochromeOutlinedButtonStyle(lineWidth: 1.5, prominentWeight: true))
                         .frame(minWidth: 120, minHeight: 28)
                     }
                 }
                 .padding(20)
+                .background(theme.surface)
+                .foregroundStyle(theme.foreground)
+                .tint(.blue)
                 .frame(width: 480)
                 .preferredColorScheme(viewModel.preferredSwiftUIColorScheme)
             }
@@ -1914,28 +2149,36 @@ struct SheafmarkMainWindowView: View {
                     }
                     if let freeWarning = disclosure.freeTierTrainingWarning {
                         Text(freeWarning)
-                            .font(.caption)
-                            .foregroundStyle(.orange)
+                            .font(.caption.weight(.semibold))
+                            .foregroundStyle(theme.foreground)
+                            .padding(8)
+                            .frame(maxWidth: .infinity, alignment: .leading)
+                            .monochromeCardOutline(theme)
                     }
                     Text(disclosure.professionalPrivilegeWarning)
                         .font(.caption)
-                        .foregroundStyle(.secondary)
+                        .foregroundStyle(theme.secondaryForeground)
                     Text(disclosure.revocationNotice)
                         .font(.caption)
-                        .foregroundStyle(.secondary)
+                        .foregroundStyle(theme.secondaryForeground)
                     HStack {
                         Spacer()
                         Button("Cancel") {
                             viewModel.pendingHostConsentDisclosure = nil
                         }
+                        .buttonStyle(MonochromeOutlinedButtonStyle())
                         .frame(minWidth: 64, minHeight: 28)
                         Button("Grant Consent & Continue") {
                             viewModel.approvePendingHostConsentAndContinue()
                         }
+                        .buttonStyle(MonochromeOutlinedButtonStyle(lineWidth: 1.5, prominentWeight: true))
                         .frame(minWidth: 150, minHeight: 28)
                     }
                 }
                 .padding(20)
+                .background(theme.surface)
+                .foregroundStyle(theme.foreground)
+                .tint(.blue)
                 .frame(width: 540)
                 .preferredColorScheme(viewModel.preferredSwiftUIColorScheme)
             }
@@ -1952,22 +2195,30 @@ struct SheafmarkMainWindowView: View {
                         .font(.body)
                     if eval.overrodeMistakenUserFreeToggle {
                         Text("Notice: This model is priced as Paid in the \(eval.catalogDateISO) catalog, overriding a Free Tier toggle for billing safety.")
-                            .font(.caption)
-                            .foregroundStyle(.orange)
+                            .font(.caption.weight(.semibold))
+                            .foregroundStyle(theme.foreground)
+                            .padding(8)
+                            .frame(maxWidth: .infinity, alignment: .leading)
+                            .monochromeCardOutline(theme)
                     }
                     HStack {
                         Spacer()
                         Button("Cancel") {
                             viewModel.pendingCostConfirmation = nil
                         }
+                        .buttonStyle(MonochromeOutlinedButtonStyle())
                         .frame(minWidth: 64, minHeight: 28)
                         Button("Approve Cost & Send") {
                             viewModel.approvePendingCostAndContinue()
                         }
+                        .buttonStyle(MonochromeOutlinedButtonStyle(lineWidth: 1.5, prominentWeight: true))
                         .frame(minWidth: 140, minHeight: 28)
                     }
                 }
                 .padding(20)
+                .background(theme.surface)
+                .foregroundStyle(theme.foreground)
+                .tint(.blue)
                 .frame(width: 480)
                 .preferredColorScheme(viewModel.preferredSwiftUIColorScheme)
             }
@@ -1987,20 +2238,25 @@ struct SheafmarkMainWindowView: View {
                 }
                 Text("Important: Local deletion cannot erase text previously transmitted to an external AI provider, cloud-drive version history, or Time Machine backups.")
                     .font(.caption)
-                    .foregroundStyle(.secondary)
+                    .foregroundStyle(theme.secondaryForeground)
                 HStack {
                     Spacer()
                     Button("Cancel") {
                         viewModel.showingDeleteConfirmation = false
                     }
+                    .buttonStyle(MonochromeOutlinedButtonStyle())
                     .frame(minWidth: 64, minHeight: 28)
-                    Button("Move Note to Trash", role: .destructive) {
+                    Button("Move Note to Trash") {
                         viewModel.confirmLocalTrashDeletion()
                     }
+                    .buttonStyle(MonochromeOutlinedButtonStyle(lineWidth: 1.5, prominentWeight: true))
                     .frame(minWidth: 120, minHeight: 28)
                 }
             }
             .padding(20)
+            .background(theme.surface)
+            .foregroundStyle(theme.foreground)
+            .tint(.blue)
             .frame(width: 500)
             .preferredColorScheme(viewModel.preferredSwiftUIColorScheme)
         }
@@ -2038,6 +2294,11 @@ struct SheafmarkMainWindowView: View {
 struct FormattedMarkdownDocumentView: View {
     let markdown: String
     var suppressLeadingTitleMatching: String? = nil
+    @Environment(\.colorScheme) private var colorScheme
+
+    private var theme: SheafmarkMonochromeTheme {
+        SheafmarkMonochromeTheme(colorScheme: colorScheme)
+    }
 
     private var visibleBlocks: [FormattedMarkdownBlock] {
         var blocks = MarkdownDocumentParser.parseBlocks(markdown)
@@ -2058,6 +2319,7 @@ struct FormattedMarkdownDocumentView: View {
                 case .heading(_, let level, let text):
                     Text(MarkdownDocumentParser.renderInlineAttributedString(text))
                         .font(fontForHeading(level: level))
+                        .foregroundStyle(theme.foreground)
                         .padding(.top, level == 1 ? 2 : 8)
                         .padding(.bottom, 2)
                         .accessibilityAddTraits(.isHeader)
@@ -2065,6 +2327,7 @@ struct FormattedMarkdownDocumentView: View {
                 case .paragraph(_, let text):
                     Text(MarkdownDocumentParser.renderInlineAttributedString(text))
                         .font(.body)
+                        .foregroundStyle(theme.foreground)
                         .lineSpacing(3)
                         .fixedSize(horizontal: false, vertical: true)
 
@@ -2072,9 +2335,10 @@ struct FormattedMarkdownDocumentView: View {
                     HStack(alignment: .firstTextBaseline, spacing: 8) {
                         Text("•")
                             .font(.body.weight(.semibold))
-                            .foregroundStyle(.secondary)
+                            .foregroundStyle(theme.secondaryForeground)
                         Text(MarkdownDocumentParser.renderInlineAttributedString(text))
                             .font(.body)
+                            .foregroundStyle(theme.foreground)
                             .lineSpacing(3)
                             .fixedSize(horizontal: false, vertical: true)
                     }
@@ -2084,17 +2348,18 @@ struct FormattedMarkdownDocumentView: View {
                     HStack(alignment: .firstTextBaseline, spacing: 8) {
                         Text("\(number).")
                             .font(.body.monospacedDigit().weight(.semibold))
-                            .foregroundStyle(.secondary)
+                            .foregroundStyle(theme.secondaryForeground)
                             .frame(minWidth: 20, alignment: .trailing)
                         Text(MarkdownDocumentParser.renderInlineAttributedString(text))
                             .font(.body)
+                            .foregroundStyle(theme.foreground)
                             .lineSpacing(3)
                             .fixedSize(horizontal: false, vertical: true)
                     }
                     .padding(.leading, 4)
 
                 case .divider:
-                    Divider()
+                    MonochromeDivider()
                         .padding(.vertical, 6)
                 }
             }
@@ -2123,107 +2388,145 @@ struct SheafmarkSettingsSheetView: View {
         viewModel.appearanceMode.effectiveIsDarkMode(systemIsDark: environmentColorScheme == .dark)
     }
 
+    private var theme: SheafmarkMonochromeTheme {
+        SheafmarkMonochromeTheme(colorScheme: effectiveIsDarkMode ? .dark : .light)
+    }
+
     var body: some View {
         VStack(alignment: .leading, spacing: 14) {
             HStack {
                 Text("Sheafmark Settings")
                     .font(.headline)
+                    .foregroundStyle(theme.foreground)
                 Spacer()
                 Button("Done") {
                     viewModel.showingSettingsSheet = false
                 }
+                .buttonStyle(MonochromeOutlinedButtonStyle(lineWidth: 1.5, prominentWeight: true))
                 .frame(minWidth: 56, minHeight: 28)
                 .accessibilityLabel("Close Settings")
             }
 
             TabView {
-                // Tab 1: Native macOS Light Mode / Dark Mode Appearance Toggle
-                Form {
-                    Section("Light Mode / Dark Mode") {
-                        Toggle("Dark Mode", isOn: Binding(
-                            get: { effectiveIsDarkMode },
-                            set: { viewModel.setDarkModeEnabled($0) }
-                        ))
-                        .accessibilityLabel("Toggle Dark Mode")
-
-                        Toggle("Match macOS System Appearance", isOn: Binding(
-                            get: { viewModel.appearanceMode == .system },
-                            set: { viewModel.setMatchSystemAppearance($0) }
-                        ))
-                        .accessibilityLabel("Match macOS System Appearance")
-
-                        LabeledContent(
-                            "Active macOS Colour Scheme",
-                            value: effectiveIsDarkMode
-                                ? "Dark Mode (macOS Dark Aqua)"
-                                : "Light Mode (macOS Aqua)"
-                        )
-
-                        Text(
-                            viewModel.appearanceMode == .system
-                                ? "Currently following macOS System Settings automatically. Flip Dark Mode on or off anytime to switch directly between native macOS Dark and Light colour schemes."
-                                : "Using your selected native macOS \(effectiveIsDarkMode ? "Dark Mode" : "Light Mode") colour scheme across all panes, toolbars, editors, and sheets. Turn on Match macOS System Appearance to follow System Settings again."
-                        )
-                        .font(.caption)
-                        .foregroundStyle(.secondary)
-                        .fixedSize(horizontal: false, vertical: true)
-                    }
-
-                    Section("macOS Native Surface Preview") {
-                        VStack(alignment: .leading, spacing: 6) {
-                            Text("Sheafmark Workspace Surface")
+                // Tab 1: Pure Black/White + Blue Accent Light Mode / Dark Mode Toggle
+                ScrollView {
+                    VStack(alignment: .leading, spacing: 14) {
+                        VStack(alignment: .leading, spacing: 10) {
+                            Text("Light Mode / Dark Mode")
                                 .font(.subheadline.weight(.semibold))
-                                .foregroundStyle(.primary)
-                            Text("Uses Apple's native macOS Light (Aqua) and Dark (Dark Aqua) semantic colours for readable text, subtle separators, and comfortable contrast.")
-                                .font(.caption)
-                                .foregroundStyle(.secondary)
-                                .fixedSize(horizontal: false, vertical: true)
+                                .foregroundStyle(theme.foreground)
+
+                            Toggle("Dark Mode", isOn: Binding(
+                                get: { effectiveIsDarkMode },
+                                set: { viewModel.setDarkModeEnabled($0) }
+                            ))
+                            .accessibilityLabel("Toggle Dark Mode")
+
+                            Toggle("Match macOS System Appearance", isOn: Binding(
+                                get: { viewModel.appearanceMode == .system },
+                                set: { viewModel.setMatchSystemAppearance($0) }
+                            ))
+                            .accessibilityLabel("Match macOS System Appearance")
+
+                            MonochromeDivider()
+
+                            LabeledContent(
+                                "Active Colour Scheme",
+                                value: effectiveIsDarkMode
+                                    ? "Dark Mode (Black / White + Blue)"
+                                    : "Light Mode (White / Black + Blue)"
+                            )
+                            .foregroundStyle(theme.foreground)
+
+                            Text(
+                                viewModel.appearanceMode == .system
+                                    ? "Currently matching macOS System Settings automatically. Flip Dark Mode on or off anytime to switch directly between pure Black/White Dark and Light modes (with blue interactive accents)."
+                                    : "Using high-contrast \(effectiveIsDarkMode ? "Black & White Dark Mode" : "White & Black Light Mode") with crisp outlines and blue interactive accents across all panes, editors, and sheets."
+                            )
+                            .font(.caption)
+                            .foregroundStyle(theme.secondaryForeground)
+                            .fixedSize(horizontal: false, vertical: true)
                         }
-                        .padding(10)
+                        .padding(12)
                         .frame(maxWidth: .infinity, alignment: .leading)
-                        .background(Color(nsColor: .textBackgroundColor))
-                        .clipShape(RoundedRectangle(cornerRadius: 6))
-                        .overlay(
-                            RoundedRectangle(cornerRadius: 6)
-                                .stroke(Color(nsColor: .separatorColor), lineWidth: 1)
-                        )
+                        .monochromeCardOutline(theme)
+
+                        VStack(alignment: .leading, spacing: 8) {
+                            Text("Monochrome Surface & Outline Preview")
+                                .font(.subheadline.weight(.semibold))
+                                .foregroundStyle(theme.foreground)
+                            Text("Pure Black/White surfaces and crisp high-contrast outlines keep text, inputs, and buttons readable in both Light and Dark modes while keeping active interactive highlights blue.")
+                                .font(.caption)
+                                .foregroundStyle(theme.secondaryForeground)
+                                .fixedSize(horizontal: false, vertical: true)
+                            HStack(spacing: 8) {
+                                Text("Outlined Control")
+                                    .font(.caption.weight(.medium))
+                                    .foregroundStyle(theme.foreground)
+                                    .padding(.horizontal, 10)
+                                    .padding(.vertical, 5)
+                                    .monochromeCardOutline(theme)
+                                Text("Active Blue Accent")
+                                    .font(.caption.weight(.medium))
+                                    .foregroundStyle(Color.white)
+                                    .padding(.horizontal, 10)
+                                    .padding(.vertical, 5)
+                                    .background(theme.accentBlue)
+                                    .clipShape(RoundedRectangle(cornerRadius: 6))
+                            }
+                        }
+                        .padding(12)
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                        .monochromeCardOutline(theme)
                     }
+                    .padding(12)
                 }
-                .padding()
+                .background(theme.surface)
                 .tabItem { Text("Appearance") }
 
                 // Tab 2: Customizable AI Model Dropdown Order
                 VStack(alignment: .leading, spacing: 10) {
                     Text("Customize Model Dropdown Order (Top to Bottom)")
-                        .font(.subheadline)
+                        .font(.subheadline.weight(.semibold))
+                        .foregroundStyle(theme.foreground)
                     List {
                         ForEach(viewModel.modelPreferences.orderedModelIDs, id: \.self) { modelID in
                             HStack {
                                 Text(modelID)
+                                    .foregroundStyle(theme.foreground)
                                 Spacer()
                                 Button("Move Up") {
                                     viewModel.moveModelUp(modelID)
                                 }
+                                .buttonStyle(MonochromeOutlinedButtonStyle())
                                 .frame(minHeight: 24)
                                 Button("Move Down") {
                                     viewModel.moveModelDown(modelID)
                                 }
+                                .buttonStyle(MonochromeOutlinedButtonStyle())
                                 .frame(minHeight: 24)
                             }
+                            .padding(.vertical, 2)
+                            .listRowBackground(theme.surface)
                         }
                     }
+                    .scrollContentBackground(.hidden)
+                    .background(theme.surface)
+                    .monochromeCardOutline(theme, subtle: true)
                 }
                 .padding()
+                .background(theme.surface)
                 .tabItem { Text("AI Models") }
 
-                // Tab 2: Unlimited `+` API Key Vault (Zero Preset Keys, Default Paid, This-Device-Only Keychain)
+                // Tab 3: Unlimited `+` API Key Vault (Zero Preset Keys, Default Paid, This-Device-Only Keychain)
                 VStack(alignment: .leading, spacing: 10) {
                     Text(APIKeyProfileRegistryActor.deviceOnlyKeychainDisclosure)
                         .font(.caption)
-                        .foregroundStyle(.secondary)
+                        .foregroundStyle(theme.secondaryForeground)
 
-                    Form {
+                    VStack(alignment: .leading, spacing: 8) {
                         TextField("Nickname", text: $viewModel.newKeyNickname)
+                            .monochromeFieldOutline(theme)
                         Picker("Provider", selection: $viewModel.newKeyProvider) {
                             ForEach(ProviderPickerOption.allCases) { opt in
                                 Text(opt.rawValue).tag(opt)
@@ -2231,83 +2534,127 @@ struct SheafmarkSettingsSheetView: View {
                         }
                         if viewModel.newKeyProvider == .customHTTPS {
                             TextField("https://custom-host.example/v1", text: $viewModel.newKeyCustomHostURL)
+                                .monochromeFieldOutline(theme)
                             Toggle("Confirm Custom Host Jurisdiction & Privacy Terms", isOn: $viewModel.newKeyCustomJurisdictionConfirmed)
                         }
                         SecureField("API Key (stored strictly in Keychain)", text: $viewModel.newKeySecretInput)
+                            .monochromeFieldOutline(theme)
                         Toggle("Free Tier (default OFF = Paid for cost safety)", isOn: $viewModel.newKeyDeclaredFreeTier)
                         Button("+ Add API Key Row") {
                             viewModel.addPlusAPIKeyFromSettings()
                         }
+                        .buttonStyle(MonochromeOutlinedButtonStyle())
                         .frame(minHeight: 28)
                     }
+                    .padding(10)
+                    .monochromeCardOutline(theme)
 
                     List {
                         ForEach(viewModel.apiKeyProfiles) { row in
                             HStack {
                                 Text("\(row.nickname) (\(row.maskedKeySuffix))")
+                                    .foregroundStyle(theme.foreground)
                                 Spacer()
                                 Text(row.userDeclaredFreeTier ? "Free" : "Paid")
                                     .font(.caption)
+                                    .foregroundStyle(theme.secondaryForeground)
                                 Button("Remove") {
                                     viewModel.deleteAPIKeyProfile(row.id)
                                 }
+                                .buttonStyle(MonochromeOutlinedButtonStyle())
                                 .frame(minHeight: 24)
                             }
+                            .listRowBackground(theme.surface)
                         }
                     }
+                    .scrollContentBackground(.hidden)
+                    .background(theme.surface)
+                    .monochromeCardOutline(theme, subtle: true)
                 }
                 .padding()
+                .background(theme.surface)
                 .tabItem { Text("API Keys (+)") }
 
-                // Tab 3: Vault, Spending Ceiling, Guideline 5.1.2(i) Consent & Diagnostics
-                Form {
-                    LabeledContent("Active Vault Folder", value: viewModel.vaultRootURL.lastPathComponent)
-                    Button("Switch Vault Folder…") {
-                        viewModel.switchVaultFolder()
-                    }
-                    .frame(minHeight: 28)
+                // Tab 4: Vault, Spending Ceiling, Guideline 5.1.2(i) Consent & Diagnostics
+                ScrollView {
+                    VStack(alignment: .leading, spacing: 14) {
+                        VStack(alignment: .leading, spacing: 10) {
+                            LabeledContent("Active Vault Folder", value: viewModel.vaultRootURL.lastPathComponent)
+                            Button("Switch Vault Folder…") {
+                                viewModel.switchVaultFolder()
+                            }
+                            .buttonStyle(MonochromeOutlinedButtonStyle())
+                            .frame(minHeight: 28)
 
-                    Stepper(
-                        "Monthly Paid Spending Ceiling: AUD \(Int(viewModel.monthlyAUDCeiling))",
-                        value: $viewModel.monthlyAUDCeiling,
-                        in: 5...500,
-                        step: 5
-                    )
-                    .onChange(of: viewModel.monthlyAUDCeiling) { _, _ in
-                        viewModel.applyMonthlyAUDCeilingChange()
-                    }
+                            MonochromeDivider()
 
-                    Section("Outbound Host Permissions (Guideline 5.1.2(i))") {
-                        if viewModel.consentedHostsList.isEmpty {
-                            Text("No external AI hosts authorised yet (100% local).")
-                                .font(.caption)
-                                .foregroundStyle(.secondary)
-                        } else {
-                            ForEach(viewModel.consentedHostsList, id: \.self) { host in
-                                HStack {
-                                    Text(host)
-                                    Spacer()
-                                    Button("Withdraw Consent") {
-                                        viewModel.revokeHostConsent(host)
+                            Stepper(
+                                "Monthly Paid Spending Ceiling: AUD \(Int(viewModel.monthlyAUDCeiling))",
+                                value: $viewModel.monthlyAUDCeiling,
+                                in: 5...500,
+                                step: 5
+                            )
+                            .onChange(of: viewModel.monthlyAUDCeiling) { _, _ in
+                                viewModel.applyMonthlyAUDCeilingChange()
+                            }
+                        }
+                        .padding(12)
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                        .monochromeCardOutline(theme)
+
+                        VStack(alignment: .leading, spacing: 8) {
+                            Text("Outbound Host Permissions (Guideline 5.1.2(i))")
+                                .font(.subheadline.weight(.semibold))
+                                .foregroundStyle(theme.foreground)
+                            if viewModel.consentedHostsList.isEmpty {
+                                Text("No external AI hosts authorised yet (100% local).")
+                                    .font(.caption)
+                                    .foregroundStyle(theme.secondaryForeground)
+                            } else {
+                                ForEach(viewModel.consentedHostsList, id: \.self) { host in
+                                    HStack {
+                                        Text(host)
+                                            .foregroundStyle(theme.foreground)
+                                        Spacer()
+                                        Button("Withdraw Consent") {
+                                            viewModel.revokeHostConsent(host)
+                                        }
+                                        .buttonStyle(MonochromeOutlinedButtonStyle())
+                                        .frame(minHeight: 24)
                                     }
-                                    .frame(minHeight: 24)
+                                    .padding(6)
+                                    .monochromeCardOutline(theme, subtle: true)
                                 }
                             }
                         }
-                    }
+                        .padding(12)
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                        .monochromeCardOutline(theme)
 
-                    Section("Privacy & Diagnostics") {
-                        Button("Wipe Transient Diagnostics Buffer") {
-                            viewModel.wipeTransientDiagnostics()
+                        VStack(alignment: .leading, spacing: 8) {
+                            Text("Privacy & Diagnostics")
+                                .font(.subheadline.weight(.semibold))
+                                .foregroundStyle(theme.foreground)
+                            Button("Wipe Transient Diagnostics Buffer") {
+                                viewModel.wipeTransientDiagnostics()
+                            }
+                            .buttonStyle(MonochromeOutlinedButtonStyle())
+                            .frame(minHeight: 28)
                         }
-                        .frame(minHeight: 28)
+                        .padding(12)
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                        .monochromeCardOutline(theme)
                     }
+                    .padding(12)
                 }
-                .padding()
+                .background(theme.surface)
                 .tabItem { Text("Vault & Privacy") }
             }
         }
         .padding(20)
+        .background(theme.surface)
+        .foregroundStyle(theme.foreground)
+        .tint(.blue)
         .frame(minWidth: 640, minHeight: 480)
     }
 }
