@@ -104,19 +104,6 @@ struct SheafmarkApp: App {
                     workspaceState.showingSettingsSheet = true
                 }
                 .keyboardShortcut(",", modifiers: [.command])
-
-                Divider()
-
-                Toggle("Dark Mode", isOn: Binding(
-                    get: { workspaceState.isDarkModeActive },
-                    set: { workspaceState.setDarkModeEnabled($0) }
-                ))
-                .keyboardShortcut("l", modifiers: [.command, .option])
-
-                Toggle("Match macOS System Appearance", isOn: Binding(
-                    get: { workspaceState.appearanceMode == .system },
-                    set: { workspaceState.setMatchSystemAppearance($0) }
-                ))
             }
 
             CommandGroup(after: .sidebar) {
