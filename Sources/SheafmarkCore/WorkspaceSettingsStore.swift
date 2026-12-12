@@ -78,6 +78,41 @@ public struct MonochromePaletteTokens: Sendable, Equatable {
     )
 }
 
+/// Deterministic alphabetical sorter for macOS top-level menu bar items on the same row as `Help`,
+/// preserving index `0` (the macOS Application Menu) while sorting indices `1...` A -> Z.
+public enum MenuBarTitleSorter {
+    /// Returns the sorted permutation indices (`0..<titles.count`) for top-level menu items on the `Help` row.
+    public static func sortedIndices(forTopLevelRowTitles titles: [String]) -> [Int] {
+        titles.indices.sorted { lhs, rhs in
+            let order = titles[lhs].localizedCaseInsensitiveCompare(titles[rhs])
+            if order != .orderedSame {
+                return order == .orderedAscending
+            }
+            return lhs < rhs
+        }
+    }
+
+    /// Sorts all top-level menu titles after the leading Application Menu (index 0) alphabetically.
+    public static func sortMenuBarPreservingAppMenu(_ allMainMenuTitles: [String]) -> [String] {
+        guard allMainMenuTitles.count > 2 else { return allMainMenuTitles }
+        let appTitle = allMainMenuTitles[0]
+        let rowTitles = Array(allMainMenuTitles.dropFirst())
+        let order = sortedIndices(forTopLevelRowTitles: rowTitles)
+        return [appTitle] + order.map { rowTitles[$0] }
+    }
+
+    /// Identifies Settings / Preferences entries inside the Application Menu so they can be removed
+    /// when `Settings` lives on the top-level menu bar row alongside `Help`.
+    public static func isAppMenuSettingsItemTitle(_ title: String) -> Bool {
+        let normalized = title
+            .trimmingCharacters(in: .whitespacesAndNewlines)
+            .replacingOccurrences(of: "…", with: "")
+            .replacingOccurrences(of: "...", with: "")
+            .lowercased()
+        return normalized == "settings" || normalized == "preferences"
+    }
+}
+
 /// Persists non-secret workspace preferences in `UserDefaults` (`PrivacyInfo.xcprivacy` required-reason `CA92.1`).
 /// Raw API keys are NEVER stored here — they reside strictly in the local macOS Keychain (`This Device Only`).
 public struct WorkspacePersistedPreferences: Sendable, Equatable, Codable {

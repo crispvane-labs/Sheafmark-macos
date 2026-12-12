@@ -44,6 +44,25 @@ final class SheafmarkAppearanceSettingsTests: XCTestCase {
         XCTAssertEqual(AppAppearanceMode.system.resolvedMonochromePalette(systemIsDark: false), .light)
     }
 
+    func testMenuBarTitleSorterAlphabetizesHelpRowAndDetectsAppMenuSettingsItems() {
+        let unsorted = ["Sheafmark", "File", "Edit", "View", "Settings", "Window", "Help"]
+        let sorted = MenuBarTitleSorter.sortMenuBarPreservingAppMenu(unsorted)
+        XCTAssertEqual(sorted, ["Sheafmark", "Edit", "File", "Help", "Settings", "View", "Window"])
+
+        // Also handles Format menu and mixed casing cleanly while keeping leading App Menu at index 0.
+        let withFormat = ["Sheafmark", "Window", "format", "Help", "Settings", "Edit", "File", "View"]
+        XCTAssertEqual(
+            MenuBarTitleSorter.sortMenuBarPreservingAppMenu(withFormat),
+            ["Sheafmark", "Edit", "File", "format", "Help", "Settings", "View", "Window"]
+        )
+
+        XCTAssertTrue(MenuBarTitleSorter.isAppMenuSettingsItemTitle("Settings…"))
+        XCTAssertTrue(MenuBarTitleSorter.isAppMenuSettingsItemTitle("Settings..."))
+        XCTAssertTrue(MenuBarTitleSorter.isAppMenuSettingsItemTitle("Preferences…"))
+        XCTAssertFalse(MenuBarTitleSorter.isAppMenuSettingsItemTitle("About Sheafmark"))
+        XCTAssertFalse(MenuBarTitleSorter.isAppMenuSettingsItemTitle("Quit Sheafmark"))
+    }
+
     func testWorkspaceSettingsStorePersistsAppearanceModeAndMigratesLegacyPayloads() throws {
         let suiteName = "au.com.sheafmark.tests.appearance.\(UUID().uuidString)"
         guard let defaults = UserDefaults(suiteName: suiteName) else {

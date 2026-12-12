@@ -70,6 +70,7 @@ struct SheafmarkApp: App {
                 .tint(.blue)
                 .onAppear {
                     workspaceState.applyNativeMacOSAppearance()
+                    workspaceState.scheduleAlphabeticalMenuBarSync()
                 }
         }
         .defaultSize(width: 1180, height: 760)
@@ -93,11 +94,29 @@ struct SheafmarkApp: App {
                 .disabled(workspaceState.selectedNoteRecord == nil)
             }
 
+            // Settings moved out from under the App Name menu to the top-level menu bar row alongside Help.
             CommandGroup(replacing: .appSettings) {
-                Button("Settings…") {
+                EmptyView()
+            }
+
+            CommandMenu("Settings") {
+                Button("Open Sheafmark Settings…") {
                     workspaceState.showingSettingsSheet = true
                 }
                 .keyboardShortcut(",", modifiers: [.command])
+
+                Divider()
+
+                Toggle("Dark Mode", isOn: Binding(
+                    get: { workspaceState.isDarkModeActive },
+                    set: { workspaceState.setDarkModeEnabled($0) }
+                ))
+                .keyboardShortcut("l", modifiers: [.command, .option])
+
+                Toggle("Match macOS System Appearance", isOn: Binding(
+                    get: { workspaceState.appearanceMode == .system },
+                    set: { workspaceState.setMatchSystemAppearance($0) }
+                ))
             }
 
             CommandGroup(after: .sidebar) {
@@ -126,19 +145,6 @@ struct SheafmarkApp: App {
                 }
                 .keyboardShortcut("0", modifiers: [.command, .option])
                 .disabled(workspaceState.paneVisibility.visibleCount == 3)
-
-                Divider()
-
-                Toggle("Dark Mode", isOn: Binding(
-                    get: { workspaceState.isDarkModeActive },
-                    set: { workspaceState.setDarkModeEnabled($0) }
-                ))
-                .keyboardShortcut("l", modifiers: [.command, .option])
-
-                Toggle("Match macOS System Appearance", isOn: Binding(
-                    get: { workspaceState.appearanceMode == .system },
-                    set: { workspaceState.setMatchSystemAppearance($0) }
-                ))
             }
 
             CommandGroup(after: .textEditing) {
@@ -199,6 +205,8 @@ final class WorkspaceViewModel {
     private let diagnosticsLogger = RedactedDiagnosticsLoggerActor(emitToUnifiedOSLog: false)
     private var folderMonitor: VaultFolderMonitor?
     private var appActivationObserver: NSObjectProtocol?
+    private var appLaunchObserver: NSObjectProtocol?
+    private var windowKeyObserver: NSObjectProtocol?
     private var activeSendTask: Task<Void, Never>?
     private var isScanningVault: Bool = false
     private var pendingAutoLearnRescan: Bool = false
@@ -545,8 +553,98 @@ final class WorkspaceViewModel {
             queue: .main
         ) { [weak self] _ in
             Task { @MainActor [weak self] in
+                self?.organizeMainMenuBarAlphabetically()
                 self?.scanVaultOnLifecycleEvent(reason: "app_active", autoLearnMemories: true)
             }
+        }
+        appLaunchObserver = NotificationCenter.default.addObserver(
+            forName: NSApplication.didFinishLaunchingNotification,
+            object: nil,
+            queue: .main
+        ) { [weak self] _ in
+            Task { @MainActor [weak self] in
+                self?.scheduleAlphabeticalMenuBarSync()
+            }
+        }
+        windowKeyObserver = NotificationCenter.default.addObserver(
+            forName: NSWindow.didBecomeKeyNotification,
+            object: nil,
+            queue: .main
+        ) { [weak self] _ in
+            Task { @MainActor [weak self] in
+                self?.organizeMainMenuBarAlphabetically()
+            }
+        }
+    }
+
+    func scheduleAlphabeticalMenuBarSync() {
+        organizeMainMenuBarAlphabetically()
+        DispatchQueue.main.async { [weak self] in
+            self?.organizeMainMenuBarAlphabetically()
+        }
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.15) { [weak self] in
+            self?.organizeMainMenuBarAlphabetically()
+        }
+    }
+
+    /// Removes `Settings…`/`Preferences…` from under the leading App Name menu and sorts all top-level
+    /// menu bar items on the same row as `Help` strictly alphabetically (e.g. `Edit`, `File`, `Help`, `Settings`, `View`, `Window`).
+    func organizeMainMenuBarAlphabetically() {
+        guard let mainMenu = NSApp?.mainMenu, mainMenu.items.count > 1 else { return }
+
+        // 1. Ensure `Settings…` / `Preferences…` is absent from the App Name menu (index 0).
+        if let appSubmenu = mainMenu.items.first?.submenu {
+            let settingsItems = appSubmenu.items.filter {
+                MenuBarTitleSorter.isAppMenuSettingsItemTitle($0.title)
+            }
+            for item in settingsItems {
+                appSubmenu.removeItem(item)
+            }
+            // Collapse any consecutive or leading/trailing separators left after removing Settings.
+            var idx = 0
+            while idx < appSubmenu.items.count {
+                let current = appSubmenu.items[idx]
+                let isRedundantSeparator = current.isSeparatorItem && (
+                    idx == 0 ||
+                    idx == appSubmenu.items.count - 1 ||
+                    appSubmenu.items[idx - 1].isSeparatorItem
+                )
+                if isRedundantSeparator {
+                    appSubmenu.removeItem(at: idx)
+                } else {
+                    idx += 1
+                }
+            }
+        }
+
+        // 2. Sort all top-level menus on the same row as `Help` (indices 1...) alphabetically.
+        let rowItems = Array(mainMenu.items.dropFirst())
+        guard rowItems.count > 1 else { return }
+        let titles = rowItems.map { item -> String in
+            let t = item.title.trimmingCharacters(in: .whitespacesAndNewlines)
+            if !t.isEmpty { return t }
+            return item.submenu?.title ?? ""
+        }
+        let sortedOrder = MenuBarTitleSorter.sortedIndices(forTopLevelRowTitles: titles)
+        let alreadySorted = sortedOrder.enumerated().allSatisfy { $0.offset == $0.element }
+        guard !alreadySorted else { return }
+
+        let savedHelpMenu = NSApp?.helpMenu
+        let savedWindowsMenu = NSApp?.windowsMenu
+        let orderedItems = sortedOrder.map { rowItems[$0] }
+
+        for item in rowItems {
+            mainMenu.removeItem(item)
+        }
+        for item in orderedItems {
+            mainMenu.addItem(item)
+        }
+
+        if let savedHelpMenu {
+            NSApp?.helpMenu = savedHelpMenu
+        }
+        if let savedWindowsMenu {
+            NSApp?.windowsMenu = savedWindowsMenu
         }
     }
 
