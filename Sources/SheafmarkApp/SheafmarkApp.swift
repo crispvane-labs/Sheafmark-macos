@@ -1617,487 +1617,9 @@ struct SheafmarkMainWindowView: View {
 
     var body: some View {
         NavigationSplitView {
-            VStack(spacing: 0) {
-                List(selection: $viewModel.selectedFolderPath) {
-                    Section("Workspace") {
-                        Label("Inbox", systemImage: "tray")
-                            .tag("Inbox")
-                            .accessibilityLabel("Inbox Unfiled Notes")
-                        Label("Custom Instructions", systemImage: "pin")
-                            .tag("Custom Instructions")
-                            .accessibilityLabel("Custom Instructions Pinned Notes Folder")
-                        Label("AI memories", systemImage: "doc.text.magnifyingglass")
-                            .tag("AI memories")
-                            .accessibilityLabel("AI Memories Markdown Overview")
-                    }
-                    Section("Projects") {
-                        ForEach(viewModel.projectFolders.filter { $0.hasPrefix("Projects/") }, id: \.self) { folder in
-                            Label(folder.replacingOccurrences(of: "Projects/", with: ""), systemImage: "folder")
-                                .tag(folder)
-                                .accessibilityLabel("Project Folder \(folder)")
-                        }
-                    }
-                }
-                .scrollContentBackground(.hidden)
-                .background(theme.surface)
-                .foregroundStyle(theme.foreground)
-                .navigationTitle("Sheafmark")
-
-                MonochromeDivider()
-
-                VStack(spacing: 6) {
-                    Button("+ New Project Folder") {
-                        viewModel.createNewProjectFolder()
-                    }
-                    .buttonStyle(MonochromeOutlinedButtonStyle())
-                    .frame(maxWidth: .infinity, minHeight: 28)
-                    .accessibilityLabel("Create New Project Folder")
-
-                    Button("Reveal Vault Folder in Finder") {
-                        viewModel.revealVaultInFinder()
-                    }
-                    .buttonStyle(MonochromeOutlinedButtonStyle())
-                    .frame(maxWidth: .infinity, minHeight: 28)
-                    .accessibilityLabel("Reveal Vault Folder in Finder")
-                }
-                .padding(8)
-                .background(theme.surface)
-            }
-            .background(theme.surface)
-            .overlay(alignment: .trailing) {
-                Rectangle()
-                    .fill(theme.subtleOutline)
-                    .frame(width: 1)
-            }
-            .navigationSplitViewColumnWidth(min: 170, ideal: 195, max: 260)
+            sidebarPane
         } detail: {
-            HSplitView {
-                if viewModel.paneVisibility.isNotesListVisible {
-                    VStack(alignment: .leading, spacing: 8) {
-                        HStack(spacing: 6) {
-                            TextField("", text: $viewModel.vaultSearchQuery)
-                                .monochromeFieldOutline(theme)
-                                .focused($isVaultSearchFocused)
-                                .onExitCommand {
-                                    if !viewModel.vaultSearchQuery.isEmpty {
-                                        viewModel.vaultSearchQuery = ""
-                                    }
-                                }
-                                .accessibilityLabel("Vault Search Field")
-
-                            if !viewModel.vaultSearchQuery.isEmpty {
-                                Button("Clear") {
-                                    viewModel.vaultSearchQuery = ""
-                                }
-                                .buttonStyle(MonochromeOutlinedButtonStyle())
-                                .frame(minHeight: 24)
-                                .accessibilityLabel("Clear Vault Search Query")
-                            }
-                        }
-                        .padding([.horizontal, .top], 10)
-                        .onChange(of: viewModel.focusVaultSearchTrigger) { _, _ in
-                            isVaultSearchFocused = true
-                        }
-
-                        ForEach(viewModel.searchOperatorNotices, id: \.self) { notice in
-                            Text(notice)
-                                .font(.caption.weight(.medium))
-                                .foregroundStyle(theme.foreground)
-                                .padding(6)
-                                .frame(maxWidth: .infinity, alignment: .leading)
-                                .monochromeCardOutline(theme)
-                                .padding(.horizontal, 10)
-                        }
-
-                        HStack(spacing: 6) {
-                            Button("Deep Research Folder") {
-                                viewModel.runDeepResearchOnSelectedFolder()
-                            }
-                            .buttonStyle(MonochromeOutlinedButtonStyle())
-                            .frame(minHeight: 28)
-                            .accessibilityLabel("Run Deep Research Across Selected Project Folder")
-
-                            if viewModel.selectedFolderPath == "AI memories" {
-                                Button("Refresh Index") {
-                                    viewModel.rebuildDerivedMemoryMarkdownIndex()
-                                }
-                                .buttonStyle(MonochromeOutlinedButtonStyle())
-                                .frame(minHeight: 28)
-                                .accessibilityLabel("Refresh AI Memories Markdown Overview")
-
-                                Button("Export CSV") {
-                                    viewModel.exportOptionalCatalogCSV()
-                                }
-                                .buttonStyle(MonochromeOutlinedButtonStyle())
-                                .frame(minHeight: 28)
-                                .accessibilityLabel("Export Optional Disposable CSV Overview")
-                            }
-                        }
-                        .padding(.horizontal, 10)
-
-                        MonochromeDivider()
-                            .padding(.horizontal, 10)
-
-                        List {
-                            if viewModel.visibleNotesInSelectedFolder.isEmpty {
-                                if !viewModel.vaultSearchQuery.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
-                                    Text("No matching conversations or notes — press Esc to clear search.")
-                                        .foregroundStyle(theme.secondaryForeground)
-                                        .listRowBackground(theme.surface)
-                                } else {
-                                    Text("No notes yet — press ⌘N to start a conversation.")
-                                        .foregroundStyle(theme.secondaryForeground)
-                                        .listRowBackground(theme.surface)
-                                }
-                            } else {
-                                ForEach(viewModel.visibleNotesInSelectedFolder, id: \.noteID) { record in
-                                    let isSelected = viewModel.selectedNoteRecord?.noteID == record.noteID
-                                    Button(record.title) {
-                                        viewModel.selectNote(record)
-                                    }
-                                    .buttonStyle(.plain)
-                                    .foregroundStyle(isSelected ? Color.white : theme.foreground)
-                                    .padding(.horizontal, 8)
-                                    .padding(.vertical, 5)
-                                    .frame(maxWidth: .infinity, minHeight: 28, alignment: .leading)
-                                    .background(isSelected ? theme.accentBlue : theme.surface)
-                                    .clipShape(RoundedRectangle(cornerRadius: 5))
-                                    .overlay(
-                                        RoundedRectangle(cornerRadius: 5)
-                                            .stroke(isSelected ? theme.accentBlue : theme.subtleOutline, lineWidth: 1)
-                                    )
-                                    .listRowBackground(theme.surface)
-                                    .accessibilityLabel("Open Note \(record.title)")
-                                }
-                            }
-                        }
-                        .scrollContentBackground(.hidden)
-                        .background(theme.surface)
-                    }
-                    .background(theme.surface)
-                    .overlay(alignment: .trailing) {
-                        Rectangle()
-                            .fill(theme.subtleOutline)
-                            .frame(width: 1)
-                    }
-                    .frame(
-                        minWidth: 200,
-                        idealWidth: 240,
-                        maxWidth: viewModel.paneVisibility.visibleCount == 1 ? .infinity : 420,
-                        maxHeight: .infinity
-                    )
-                }
-
-                if viewModel.paneVisibility.isConversationVisible {
-                    VStack(alignment: .leading, spacing: 12) {
-                        HStack {
-                            Picker("Model", selection: Binding(
-                                get: { viewModel.effectiveActiveModelID },
-                                set: { viewModel.selectedConversationModelID = $0 }
-                            )) {
-                                ForEach(viewModel.modelPreferences.orderedModelIDs, id: \.self) { modelID in
-                                    Text(modelID).tag(modelID)
-                                }
-                            }
-                            .frame(maxWidth: 260)
-                            .accessibilityLabel("Select Active AI Model")
-
-                            Spacer()
-
-                            Button("Switch Folder…") {
-                                viewModel.switchVaultFolder()
-                            }
-                            .buttonStyle(MonochromeOutlinedButtonStyle())
-                            .frame(minHeight: 28)
-                            .accessibilityLabel("Switch Local Vault Storage Folder")
-
-                            Button("Settings") {
-                                viewModel.showingSettingsSheet = true
-                            }
-                            .buttonStyle(MonochromeOutlinedButtonStyle())
-                            .frame(minHeight: 28)
-                            .accessibilityLabel("Open Sheafmark Settings")
-                        }
-
-                        Text("AI Workspace Notice: Responses are generated by your selected AI model and are not clinical, legal, or financial advice.")
-                            .font(.caption)
-                            .foregroundStyle(theme.secondaryForeground)
-                            .accessibilityLabel("AI Interaction Disclosure")
-
-                        if let banner = viewModel.statusBanner {
-                            Text(banner)
-                                .font(.callout)
-                                .foregroundStyle(theme.foreground)
-                                .padding(8)
-                                .frame(maxWidth: .infinity, alignment: .leading)
-                                .monochromeCardOutline(theme)
-                        }
-
-                        ScrollView {
-                            if viewModel.activeNoteBodyPreview.isEmpty {
-                                Text("Select a note or type a message below to begin.")
-                                    .foregroundStyle(theme.secondaryForeground)
-                                    .frame(maxWidth: .infinity, alignment: .leading)
-                                    .padding(10)
-                            } else {
-                                FormattedMarkdownDocumentView(markdown: viewModel.activeNoteBodyPreview)
-                                    .padding(10)
-                            }
-                        }
-                        .frame(maxWidth: .infinity, maxHeight: .infinity)
-                        .monochromeCardOutline(theme, subtle: true)
-
-                        // Pure Text Composer Only (Zero Microphone / Voice UI per Canonical v3.1; >= 28 pt WCAG 2.2 AA controls).
-                        HStack(spacing: 8) {
-                            Button("+ File / + Folder") {
-                                viewModel.presentAttachmentPicker()
-                            }
-                            .buttonStyle(MonochromeOutlinedButtonStyle())
-                            .frame(minHeight: 28)
-                            .accessibilityLabel("Attach Files or Add Folders")
-
-                            TextField("Type a message (use 'search:' on a new line for search operators)…", text: $viewModel.promptDraft)
-                                .monochromeFieldOutline(theme)
-                                .onSubmit {
-                                    viewModel.submitPromptPreview()
-                                }
-                                .accessibilityLabel("Message Prompt Text Field")
-
-                            Button("Review Send") {
-                                viewModel.showingRedactionPreview = true
-                            }
-                            .buttonStyle(MonochromeOutlinedButtonStyle())
-                            .frame(minHeight: 28)
-                            .disabled(viewModel.isCloudPrivateFolder || viewModel.promptDraft.isEmpty || viewModel.isSendingTurn)
-                            .accessibilityLabel("Review Redacted Payload Before Sending")
-
-                            if viewModel.isSendingTurn {
-                                Button("Stop") {
-                                    viewModel.cancelActiveSend()
-                                }
-                                .buttonStyle(MonochromeOutlinedButtonStyle(lineWidth: 1.5, prominentWeight: true))
-                                .frame(minHeight: 28)
-                                .accessibilityLabel("Stop Active AI Request")
-                            } else {
-                                Button("Send") {
-                                    viewModel.submitPromptPreview()
-                                }
-                                .buttonStyle(MonochromeOutlinedButtonStyle(lineWidth: 1.5, prominentWeight: true))
-                                .frame(minHeight: 28)
-                                .disabled(viewModel.promptDraft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
-                                .accessibilityLabel("Send Message Prompt")
-                            }
-
-                            Toggle("Deep Research", isOn: $viewModel.isDeepResearchEnabled)
-                                .toggleStyle(MonochromeToggleButtonStyle())
-                                .frame(minHeight: 28)
-                                .accessibilityLabel("Toggle Deep Research Mode")
-                        }
-                    }
-                    .padding()
-                    .background(theme.surface)
-                    .foregroundStyle(theme.foreground)
-                    .overlay(alignment: .trailing) {
-                        if viewModel.paneVisibility.isInspectorVisible {
-                            Rectangle()
-                                .fill(theme.subtleOutline)
-                                .frame(width: 1)
-                        }
-                    }
-                    .frame(minWidth: 320, idealWidth: 460, maxWidth: .infinity, maxHeight: .infinity)
-                }
-
-                if viewModel.paneVisibility.isInspectorVisible {
-                    ScrollView {
-                        VStack(alignment: .leading, spacing: 14) {
-                            VStack(alignment: .leading, spacing: 6) {
-                                Text("Instructions Scope")
-                                    .font(.subheadline.weight(.semibold))
-                                    .foregroundStyle(theme.foreground)
-
-                                Picker("Instructions Scope", selection: $viewModel.inspectorScope) {
-                                    ForEach(InspectorInstructionScope.allCases) { scope in
-                                        Text(scope.rawValue).tag(scope)
-                                    }
-                                }
-                                .labelsHidden()
-                                .pickerStyle(.segmented)
-                                .frame(maxWidth: .infinity)
-                                .accessibilityLabel("Instructions Scope")
-
-                                TextEditor(text: $viewModel.scopedInstructionText)
-                                    .font(.body)
-                                    .foregroundStyle(theme.foreground)
-                                    .scrollContentBackground(.hidden)
-                                    .frame(minHeight: 84, maxHeight: 140)
-                                    .padding(6)
-                                    .monochromeCardOutline(theme)
-                                    .accessibilityLabel("Natural Language Custom Instructions")
-
-                                HStack(spacing: 8) {
-                                    Text(viewModel.scopedInstructionSavedOnDisk
-                                        ? "Saved: \(viewModel.scopedInstructionRelativePath)"
-                                        : "Target: \(viewModel.scopedInstructionRelativePath)")
-                                        .font(.caption2)
-                                        .foregroundStyle(theme.secondaryForeground)
-                                        .lineLimit(1)
-                                        .truncationMode(.middle)
-                                    Spacer()
-                                    Button("Save Instructions") {
-                                        viewModel.saveScopedInstructionToVault()
-                                    }
-                                    .buttonStyle(MonochromeOutlinedButtonStyle())
-                                    .frame(minHeight: 28)
-                                    .accessibilityLabel("Save Scoped Instructions to Vault")
-                                }
-                            }
-
-                            MonochromeDivider()
-
-                            VStack(alignment: .leading, spacing: 4) {
-                                Toggle("Cloud-Private Folder", isOn: Binding(
-                                    get: { viewModel.isCloudPrivateFolder },
-                                    set: { viewModel.setCloudPrivateFolder($0) }
-                                ))
-                                .disabled(viewModel.inheritedCloudPrivateFromParent)
-                                .accessibilityLabel("Seal Folder as Cloud-Private")
-                                Text(viewModel.inheritedCloudPrivateFromParent
-                                    ? "Inherited from a parent folder's _project.md — remains strictly on this Mac and never enters EgressGate."
-                                    : "Cloud-Private folders are saved in _project.md, remain strictly on this Mac, and never enter EgressGate.")
-                                    .font(.caption)
-                                    .foregroundStyle(theme.secondaryForeground)
-                                    .fixedSize(horizontal: false, vertical: true)
-                            }
-
-                            MonochromeDivider()
-
-                            VStack(alignment: .leading, spacing: 6) {
-                                Text("Catalogue Scheme")
-                                    .font(.subheadline.weight(.semibold))
-                                    .foregroundStyle(theme.foreground)
-                                Picker("Catalogue Scheme", selection: $viewModel.activeClassificationScheme) {
-                                    Text("LCC (Default)").tag(ClassificationScheme.lcc)
-                                    Text("1876 Decimal").tag(ClassificationScheme.decimal1876PD)
-                                    Text("ANZSRC 2020").tag(ClassificationScheme.anzsrc2020CCBY4)
-                                }
-                                .labelsHidden()
-                                .frame(maxWidth: .infinity, alignment: .leading)
-                                .accessibilityLabel("Catalogue Scheme")
-                                Text("Sentence-First 4-Tier Memory Hierarchy: Sentence in Encapsulated Paragraph -> Surrounding Paragraphs -> Entire Note -> Entire Dataset (\(viewModel.sentenceMemoryCount) sentence memories • \(viewModel.lastMemoryAnalysisOriginLabel)).")
-                                    .font(.caption2)
-                                    .foregroundStyle(theme.secondaryForeground)
-                                    .fixedSize(horizontal: false, vertical: true)
-                            }
-
-                            MonochromeDivider()
-
-                            VStack(alignment: .leading, spacing: 8) {
-                                Text("References (+ URL)")
-                                    .font(.subheadline.weight(.semibold))
-                                    .foregroundStyle(theme.foreground)
-                                TextField("https://…", text: $viewModel.referenceURLInput)
-                                    .monochromeFieldOutline(theme)
-                                    .accessibilityLabel("Reference URL Input")
-                                Button("+ Add Reference URL") {
-                                    viewModel.addReferenceURLRow()
-                                }
-                                .buttonStyle(MonochromeOutlinedButtonStyle())
-                                .frame(maxWidth: .infinity, minHeight: 28)
-                                Text(viewModel.isWebGroundingEnabledViaURL ? "Web Search: ON (Provider Tool)" : "Web Search: OFF (Vault Only)")
-                                    .font(.caption)
-                                    .foregroundStyle(theme.secondaryForeground)
-                                ForEach(viewModel.activeReferenceURLs, id: \.self) { url in
-                                    HStack(spacing: 6) {
-                                        Text(url)
-                                            .font(.caption2)
-                                            .foregroundStyle(theme.foreground)
-                                            .lineLimit(1)
-                                            .truncationMode(.middle)
-                                        Spacer()
-                                        Button("Remove") {
-                                            viewModel.removeReferenceURL(url)
-                                        }
-                                        .buttonStyle(MonochromeOutlinedButtonStyle())
-                                        .frame(minHeight: 24)
-                                    }
-                                    .padding(6)
-                                    .monochromeCardOutline(theme, subtle: true)
-                                }
-                            }
-
-                            if !viewModel.attachedItemDescriptions.isEmpty {
-                                MonochromeDivider()
-                                VStack(alignment: .leading, spacing: 6) {
-                                    Text("Attachments (In-Place)")
-                                        .font(.subheadline.weight(.semibold))
-                                        .foregroundStyle(theme.foreground)
-                                    ForEach(viewModel.attachedItemDescriptions, id: \.self) { item in
-                                        Text(item)
-                                            .font(.caption2)
-                                            .foregroundStyle(theme.foreground)
-                                            .padding(6)
-                                            .frame(maxWidth: .infinity, alignment: .leading)
-                                            .monochromeCardOutline(theme, subtle: true)
-                                            .fixedSize(horizontal: false, vertical: true)
-                                    }
-                                }
-                            }
-                        }
-                        .padding(14)
-                        .frame(maxWidth: .infinity, alignment: .leading)
-                    }
-                    .background(theme.surface)
-                    .foregroundStyle(theme.foreground)
-                    .frame(
-                        minWidth: 260,
-                        idealWidth: 300,
-                        maxWidth: viewModel.paneVisibility.visibleCount == 1 ? .infinity : 480,
-                        maxHeight: .infinity
-                    )
-                }
-            }
-            .background(theme.surface)
-            .navigationTitle(viewModel.selectedFolderPath.components(separatedBy: "/").last ?? "Sheafmark")
-            .toolbar {
-                ToolbarItem(placement: .automatic) {
-                    HStack(spacing: 8) {
-                        Toggle(isOn: Binding(
-                            get: { viewModel.paneVisibility.isNotesListVisible },
-                            set: { viewModel.setWorkspacePaneVisible($0, for: .notesList) }
-                        )) {
-                            Label("Notes & Search", systemImage: "list.bullet.rectangle")
-                        }
-                        .toggleStyle(MonochromeToggleButtonStyle())
-                        .disabled(viewModel.paneVisibility.isNotesListVisible && !viewModel.paneVisibility.canFold(.notesList))
-                        .help(viewModel.paneVisibility.isNotesListVisible ? "Fold Notes & Search Pane (⌥⌘1)" : "Expand Notes & Search Pane (⌥⌘1)")
-                        .accessibilityLabel(viewModel.paneVisibility.isNotesListVisible ? "Fold Notes & Search Pane" : "Expand Notes & Search Pane")
-
-                        Toggle(isOn: Binding(
-                            get: { viewModel.paneVisibility.isConversationVisible },
-                            set: { viewModel.setWorkspacePaneVisible($0, for: .conversation) }
-                        )) {
-                            Label("Conversation", systemImage: "text.bubble")
-                        }
-                        .toggleStyle(MonochromeToggleButtonStyle())
-                        .disabled(viewModel.paneVisibility.isConversationVisible && !viewModel.paneVisibility.canFold(.conversation))
-                        .help(viewModel.paneVisibility.isConversationVisible ? "Fold Conversation Pane (⌥⌘2)" : "Expand Conversation Pane (⌥⌘2)")
-                        .accessibilityLabel(viewModel.paneVisibility.isConversationVisible ? "Fold Conversation Pane" : "Expand Conversation Pane")
-
-                        Toggle(isOn: Binding(
-                            get: { viewModel.paneVisibility.isInspectorVisible },
-                            set: { viewModel.setWorkspacePaneVisible($0, for: .inspector) }
-                        )) {
-                            Label("Inspector", systemImage: "sidebar.right")
-                        }
-                        .toggleStyle(MonochromeToggleButtonStyle())
-                        .disabled(viewModel.paneVisibility.isInspectorVisible && !viewModel.paneVisibility.canFold(.inspector))
-                        .help(viewModel.paneVisibility.isInspectorVisible ? "Fold Inspector Pane (⌥⌘3)" : "Expand Inspector Pane (⌥⌘3)")
-                        .accessibilityLabel(viewModel.paneVisibility.isInspectorVisible ? "Fold Inspector Pane" : "Expand Inspector Pane")
-                    }
-                    .labelStyle(.iconOnly)
-                    .padding(.horizontal, 2)
-                }
-            }
+            detailSplitPanes
         }
         .background(theme.surface)
         .foregroundStyle(theme.foreground)
@@ -2119,35 +1641,7 @@ struct SheafmarkMainWindowView: View {
             viewModel.rebuildDerivedMemoryMarkdownIndex()
         }
         .sheet(item: $viewModel.activeDocSheet) { sheet in
-            VStack(alignment: .leading, spacing: 12) {
-                HStack {
-                    Text(sheet.windowTitle)
-                        .font(.headline)
-                        .foregroundStyle(theme.foreground)
-                    Spacer()
-                    Button("Close") {
-                        viewModel.activeDocSheet = nil
-                    }
-                    .buttonStyle(MonochromeOutlinedButtonStyle())
-                    .frame(minWidth: 44, minHeight: 28)
-                    .accessibilityLabel("Close Documentation Sheet")
-                }
-                MonochromeDivider()
-                ScrollView {
-                    FormattedMarkdownDocumentView(
-                        markdown: Self.loadBundledSheetMarkdown(for: sheet),
-                        suppressLeadingTitleMatching: sheet.windowTitle
-                    )
-                    .padding(10)
-                }
-                .monochromeCardOutline(theme, subtle: true)
-            }
-            .padding(20)
-            .background(theme.surface)
-            .foregroundStyle(theme.foreground)
-            .tint(.blue)
-            .frame(minWidth: 640, minHeight: 460)
-            .preferredColorScheme(viewModel.preferredSwiftUIColorScheme)
+            documentationSheetView(for: sheet)
         }
         .sheet(isPresented: $viewModel.showingSettingsSheet) {
             SheafmarkSettingsSheetView(viewModel: viewModel)
@@ -2155,201 +1649,643 @@ struct SheafmarkMainWindowView: View {
                 .preferredColorScheme(viewModel.preferredSwiftUIColorScheme)
         }
         .sheet(isPresented: $viewModel.showingRedactionPreview) {
-            let preview = viewModel.liveRedactionPreview
-            VStack(alignment: .leading, spacing: 12) {
-                Text("Review What Will Be Sent")
-                    .font(.headline)
-                Text(preview.limitationNotice)
-                    .font(.caption)
-                    .foregroundStyle(theme.secondaryForeground)
-                ScrollView {
-                    Text(preview.redactedText.isEmpty ? "(Empty prompt)" : preview.redactedText)
-                        .foregroundStyle(theme.foreground)
-                        .frame(maxWidth: .infinity, alignment: .leading)
-                        .padding(10)
-                        .monochromeCardOutline(theme)
-                        .textSelection(.enabled)
-                }
-                HStack {
-                    Spacer()
-                    Button("Close Preview") {
-                        viewModel.showingRedactionPreview = false
-                    }
-                    .buttonStyle(MonochromeOutlinedButtonStyle())
-                    .frame(minWidth: 64, minHeight: 28)
-
-                    Button(viewModel.isDeepResearchEnabled ? "Run Deep Research" : "Approve & Send") {
-                        viewModel.showingRedactionPreview = false
-                        if viewModel.isDeepResearchEnabled {
-                            viewModel.runDeepResearchOnSelectedFolder()
-                        } else {
-                            viewModel.submitPromptPreview()
-                        }
-                    }
-                    .buttonStyle(MonochromeOutlinedButtonStyle(lineWidth: 1.5, prominentWeight: true))
-                    .frame(minWidth: 110, minHeight: 28)
-                    .disabled(viewModel.promptDraft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty && !viewModel.isDeepResearchEnabled)
-                }
-            }
-            .padding(20)
-            .background(theme.surface)
-            .foregroundStyle(theme.foreground)
-            .tint(.blue)
-            .frame(minWidth: 540, minHeight: 340)
-            .preferredColorScheme(viewModel.preferredSwiftUIColorScheme)
+            redactionPreviewSheetView
         }
         .sheet(isPresented: Binding(
             get: { viewModel.pendingCrisisNotice != nil },
             set: { if !$0 { viewModel.pendingCrisisNotice = nil } }
         )) {
-            if let notice = viewModel.pendingCrisisNotice {
-                VStack(alignment: .leading, spacing: 12) {
-                    Text(notice.headline)
-                        .font(.title3.weight(.bold))
-                    Text(notice.emergencyLine)
-                        .font(.headline)
-                    Text(notice.crisisLifeline)
-                        .font(.headline)
-                    Text(notice.limitationNote)
-                        .font(.caption)
-                        .foregroundStyle(theme.secondaryForeground)
-                    HStack {
-                        Spacer()
-                        Button("Cancel") {
-                            viewModel.pendingCrisisNotice = nil
-                        }
-                        .buttonStyle(MonochromeOutlinedButtonStyle())
-                        .frame(minWidth: 64, minHeight: 28)
-                        Button("Continue Sending") {
-                            viewModel.approvePendingCrisisAndContinue()
-                        }
-                        .buttonStyle(MonochromeOutlinedButtonStyle(lineWidth: 1.5, prominentWeight: true))
-                        .frame(minWidth: 120, minHeight: 28)
-                    }
-                }
-                .padding(20)
-                .background(theme.surface)
-                .foregroundStyle(theme.foreground)
-                .tint(.blue)
-                .frame(width: 480)
-                .preferredColorScheme(viewModel.preferredSwiftUIColorScheme)
-            }
+            crisisNoticeSheetView
         }
         .sheet(isPresented: Binding(
             get: { viewModel.pendingHostConsentDisclosure != nil },
             set: { if !$0 { viewModel.pendingHostConsentDisclosure = nil } }
         )) {
-            if let disclosure = viewModel.pendingHostConsentDisclosure {
-                VStack(alignment: .leading, spacing: 12) {
-                    Text("Authorise External AI Host (\(disclosure.destinationHost))?")
-                        .font(.headline)
-                    Text("Sheafmark will transmit only the following redacted payload categories directly from your Mac to \(disclosure.destinationHost):")
-                        .font(.subheadline)
-                    ForEach(disclosure.payloadCategories, id: \.self) { category in
-                        Text("• \(category)")
-                            .font(.body)
-                    }
-                    if let freeWarning = disclosure.freeTierTrainingWarning {
-                        Text(freeWarning)
-                            .font(.caption.weight(.semibold))
-                            .foregroundStyle(theme.foreground)
-                            .padding(8)
-                            .frame(maxWidth: .infinity, alignment: .leading)
-                            .monochromeCardOutline(theme)
-                    }
-                    Text(disclosure.professionalPrivilegeWarning)
-                        .font(.caption)
-                        .foregroundStyle(theme.secondaryForeground)
-                    Text(disclosure.revocationNotice)
-                        .font(.caption)
-                        .foregroundStyle(theme.secondaryForeground)
-                    HStack {
-                        Spacer()
-                        Button("Cancel") {
-                            viewModel.pendingHostConsentDisclosure = nil
-                        }
-                        .buttonStyle(MonochromeOutlinedButtonStyle())
-                        .frame(minWidth: 64, minHeight: 28)
-                        Button("Grant Consent & Continue") {
-                            viewModel.approvePendingHostConsentAndContinue()
-                        }
-                        .buttonStyle(MonochromeOutlinedButtonStyle(lineWidth: 1.5, prominentWeight: true))
-                        .frame(minWidth: 150, minHeight: 28)
-                    }
-                }
-                .padding(20)
-                .background(theme.surface)
-                .foregroundStyle(theme.foreground)
-                .tint(.blue)
-                .frame(width: 540)
-                .preferredColorScheme(viewModel.preferredSwiftUIColorScheme)
-            }
+            hostConsentSheetView
         }
         .sheet(isPresented: Binding(
             get: { viewModel.pendingCostConfirmation != nil },
             set: { if !$0 { viewModel.pendingCostConfirmation = nil } }
         )) {
-            if let eval = viewModel.pendingCostConfirmation {
-                VStack(alignment: .leading, spacing: 12) {
-                    Text("Confirm Paid Model Estimate (\(eval.modelID))")
-                        .font(.headline)
-                    Text(String(format: "Estimated cost: USD %.4f (approx. AUD %.4f) • Monthly ceiling: AUD %.0f", eval.estimatedCostUSD, eval.estimatedCostAUD ?? (eval.estimatedCostUSD * 1.55), viewModel.monthlyAUDCeiling))
-                        .font(.body)
-                    if eval.overrodeMistakenUserFreeToggle {
-                        Text("Notice: This model is priced as Paid in the \(eval.catalogDateISO) catalog, overriding a Free Tier toggle for billing safety.")
-                            .font(.caption.weight(.semibold))
-                            .foregroundStyle(theme.foreground)
-                            .padding(8)
-                            .frame(maxWidth: .infinity, alignment: .leading)
-                            .monochromeCardOutline(theme)
-                    }
-                    HStack {
-                        Spacer()
-                        Button("Cancel") {
-                            viewModel.pendingCostConfirmation = nil
-                        }
-                        .buttonStyle(MonochromeOutlinedButtonStyle())
-                        .frame(minWidth: 64, minHeight: 28)
-                        Button("Approve Cost & Send") {
-                            viewModel.approvePendingCostAndContinue()
-                        }
-                        .buttonStyle(MonochromeOutlinedButtonStyle(lineWidth: 1.5, prominentWeight: true))
-                        .frame(minWidth: 140, minHeight: 28)
-                    }
-                }
-                .padding(20)
-                .background(theme.surface)
-                .foregroundStyle(theme.foreground)
-                .tint(.blue)
-                .frame(width: 480)
-                .preferredColorScheme(viewModel.preferredSwiftUIColorScheme)
-            }
+            costConfirmationSheetView
         }
         .sheet(isPresented: $viewModel.showingDeleteConfirmation) {
-            VStack(alignment: .leading, spacing: 12) {
-                Text("Delete Note From Local Vault & Index?")
-                    .font(.headline)
-                Text("This moves the selected Markdown file to your Mac's Trash, deletes its container SQLite FTS5 rows, and refreshes your AI memories overview.")
-                    .font(.body)
-                if !viewModel.citingResearchReportsForPendingDelete.isEmpty {
-                    Text("Citing _research/ syntheses referencing this note:")
-                        .font(.subheadline)
-                    ForEach(viewModel.citingResearchReportsForPendingDelete, id: \.self) { reportPath in
-                        Text("• \(reportPath)").font(.caption)
+            deleteConfirmationSheetView
+        }
+    }
+
+    private var sidebarPane: some View {
+        VStack(spacing: 0) {
+            List(selection: $viewModel.selectedFolderPath) {
+                Section("Workspace") {
+                    Label("Inbox", systemImage: "tray")
+                        .tag("Inbox")
+                        .accessibilityLabel("Inbox Unfiled Notes")
+                    Label("Custom Instructions", systemImage: "pin")
+                        .tag("Custom Instructions")
+                        .accessibilityLabel("Custom Instructions Pinned Notes Folder")
+                    Label("AI memories", systemImage: "doc.text.magnifyingglass")
+                        .tag("AI memories")
+                        .accessibilityLabel("AI Memories Markdown Overview")
+                }
+                Section("Projects") {
+                    ForEach(viewModel.projectFolders.filter { $0.hasPrefix("Projects/") }, id: \.self) { folder in
+                        Label(folder.replacingOccurrences(of: "Projects/", with: ""), systemImage: "folder")
+                            .tag(folder)
+                            .accessibilityLabel("Project Folder \(folder)")
                     }
                 }
-                Text("Important: Local deletion cannot erase text previously transmitted to an external AI provider, cloud-drive version history, or Time Machine backups.")
+            }
+            .scrollContentBackground(.hidden)
+            .background(theme.surface)
+            .foregroundStyle(theme.foreground)
+            .navigationTitle("Sheafmark")
+
+            MonochromeDivider()
+
+            VStack(spacing: 6) {
+                Button("+ New Project Folder") {
+                    viewModel.createNewProjectFolder()
+                }
+                .buttonStyle(MonochromeOutlinedButtonStyle())
+                .frame(maxWidth: .infinity, minHeight: 28)
+                .accessibilityLabel("Create New Project Folder")
+
+                Button("Reveal Vault Folder in Finder") {
+                    viewModel.revealVaultInFinder()
+                }
+                .buttonStyle(MonochromeOutlinedButtonStyle())
+                .frame(maxWidth: .infinity, minHeight: 28)
+                .accessibilityLabel("Reveal Vault Folder in Finder")
+            }
+            .padding(8)
+            .background(theme.surface)
+        }
+        .background(theme.surface)
+        .overlay(alignment: .trailing) {
+            Rectangle()
+                .fill(theme.subtleOutline)
+                .frame(width: 1)
+        }
+        .navigationSplitViewColumnWidth(min: 170, ideal: 195, max: 260)
+    }
+
+    private var detailSplitPanes: some View {
+        HSplitView {
+            if viewModel.paneVisibility.isNotesListVisible {
+                notesListPane
+            }
+            if viewModel.paneVisibility.isConversationVisible {
+                conversationPane
+            }
+            if viewModel.paneVisibility.isInspectorVisible {
+                inspectorPane
+            }
+        }
+        .background(theme.surface)
+        .navigationTitle(viewModel.selectedFolderPath.components(separatedBy: "/").last ?? "Sheafmark")
+        .toolbar {
+            ToolbarItem(placement: .automatic) {
+                paneToolbarButtons
+            }
+        }
+    }
+
+    private var notesListPane: some View {
+        VStack(alignment: .leading, spacing: 8) {
+            HStack(spacing: 6) {
+                TextField("", text: $viewModel.vaultSearchQuery)
+                    .monochromeFieldOutline(theme)
+                    .focused($isVaultSearchFocused)
+                    .onExitCommand {
+                        if !viewModel.vaultSearchQuery.isEmpty {
+                            viewModel.vaultSearchQuery = ""
+                        }
+                    }
+                    .accessibilityLabel("Vault Search Field")
+
+                if !viewModel.vaultSearchQuery.isEmpty {
+                    Button("Clear") {
+                        viewModel.vaultSearchQuery = ""
+                    }
+                    .buttonStyle(MonochromeOutlinedButtonStyle())
+                    .frame(minHeight: 24)
+                    .accessibilityLabel("Clear Vault Search Query")
+                }
+            }
+            .padding([.horizontal, .top], 10)
+            .onChange(of: viewModel.focusVaultSearchTrigger) { _, _ in
+                isVaultSearchFocused = true
+            }
+
+            ForEach(viewModel.searchOperatorNotices, id: \.self) { notice in
+                Text(notice)
+                    .font(.caption.weight(.medium))
+                    .foregroundStyle(theme.foreground)
+                    .padding(6)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .monochromeCardOutline(theme)
+                    .padding(.horizontal, 10)
+            }
+
+            HStack(spacing: 6) {
+                Button("Deep Research Folder") {
+                    viewModel.runDeepResearchOnSelectedFolder()
+                }
+                .buttonStyle(MonochromeOutlinedButtonStyle())
+                .frame(minHeight: 28)
+                .accessibilityLabel("Run Deep Research Across Selected Project Folder")
+
+                if viewModel.selectedFolderPath == "AI memories" {
+                    Button("Refresh Index") {
+                        viewModel.rebuildDerivedMemoryMarkdownIndex()
+                    }
+                    .buttonStyle(MonochromeOutlinedButtonStyle())
+                    .frame(minHeight: 28)
+                    .accessibilityLabel("Refresh AI Memories Markdown Overview")
+
+                    Button("Export CSV") {
+                        viewModel.exportOptionalCatalogCSV()
+                    }
+                    .buttonStyle(MonochromeOutlinedButtonStyle())
+                    .frame(minHeight: 28)
+                    .accessibilityLabel("Export Optional Disposable CSV Overview")
+                }
+            }
+            .padding(.horizontal, 10)
+
+            MonochromeDivider()
+                .padding(.horizontal, 10)
+
+            List {
+                if viewModel.visibleNotesInSelectedFolder.isEmpty {
+                    if !viewModel.vaultSearchQuery.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+                        Text("No matching conversations or notes — press Esc to clear search.")
+                            .foregroundStyle(theme.secondaryForeground)
+                            .listRowBackground(theme.surface)
+                    } else {
+                        Text("No notes yet — press ⌘N to start a conversation.")
+                            .foregroundStyle(theme.secondaryForeground)
+                            .listRowBackground(theme.surface)
+                    }
+                } else {
+                    ForEach(viewModel.visibleNotesInSelectedFolder, id: \.noteID) { record in
+                        let isSelected = viewModel.selectedNoteRecord?.noteID == record.noteID
+                        Button(record.title) {
+                            viewModel.selectNote(record)
+                        }
+                        .buttonStyle(.plain)
+                        .foregroundStyle(isSelected ? Color.white : theme.foreground)
+                        .padding(.horizontal, 8)
+                        .padding(.vertical, 5)
+                        .frame(maxWidth: .infinity, minHeight: 28, alignment: .leading)
+                        .background(isSelected ? theme.accentBlue : theme.surface)
+                        .clipShape(RoundedRectangle(cornerRadius: 5))
+                        .overlay(
+                            RoundedRectangle(cornerRadius: 5)
+                                .stroke(isSelected ? theme.accentBlue : theme.subtleOutline, lineWidth: 1)
+                        )
+                        .listRowBackground(theme.surface)
+                        .accessibilityLabel("Open Note \(record.title)")
+                    }
+                }
+            }
+            .scrollContentBackground(.hidden)
+            .background(theme.surface)
+        }
+        .background(theme.surface)
+        .overlay(alignment: .trailing) {
+            Rectangle()
+                .fill(theme.subtleOutline)
+                .frame(width: 1)
+        }
+        .frame(
+            minWidth: 200,
+            idealWidth: 240,
+            maxWidth: viewModel.paneVisibility.visibleCount == 1 ? .infinity : 420,
+            maxHeight: .infinity
+        )
+    }
+
+    private var conversationPane: some View {
+        VStack(alignment: .leading, spacing: 12) {
+            HStack {
+                Picker("Model", selection: Binding(
+                    get: { viewModel.effectiveActiveModelID },
+                    set: { viewModel.selectedConversationModelID = $0 }
+                )) {
+                    ForEach(viewModel.modelPreferences.orderedModelIDs, id: \.self) { modelID in
+                        Text(modelID).tag(modelID)
+                    }
+                }
+                .frame(maxWidth: 260)
+                .accessibilityLabel("Select Active AI Model")
+
+                Spacer()
+
+                Button("Switch Folder…") {
+                    viewModel.switchVaultFolder()
+                }
+                .buttonStyle(MonochromeOutlinedButtonStyle())
+                .frame(minHeight: 28)
+                .accessibilityLabel("Switch Local Vault Storage Folder")
+
+                Button("Settings") {
+                    viewModel.showingSettingsSheet = true
+                }
+                .buttonStyle(MonochromeOutlinedButtonStyle())
+                .frame(minHeight: 28)
+                .accessibilityLabel("Open Sheafmark Settings")
+            }
+
+            Text("AI Workspace Notice: Responses are generated by your selected AI model and are not clinical, legal, or financial advice.")
+                .font(.caption)
+                .foregroundStyle(theme.secondaryForeground)
+                .accessibilityLabel("AI Interaction Disclosure")
+
+            if let banner = viewModel.statusBanner {
+                Text(banner)
+                    .font(.callout)
+                    .foregroundStyle(theme.foreground)
+                    .padding(8)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .monochromeCardOutline(theme)
+            }
+
+            ScrollView {
+                if viewModel.activeNoteBodyPreview.isEmpty {
+                    Text("Select a note or type a message below to begin.")
+                        .foregroundStyle(theme.secondaryForeground)
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                        .padding(10)
+                } else {
+                    FormattedMarkdownDocumentView(markdown: viewModel.activeNoteBodyPreview)
+                        .padding(10)
+                }
+            }
+            .frame(maxWidth: .infinity, maxHeight: .infinity)
+            .monochromeCardOutline(theme, subtle: true)
+
+            // Pure Text Composer Only (Zero Microphone / Voice UI per Canonical v3.1; >= 28 pt WCAG 2.2 AA controls).
+            HStack(spacing: 8) {
+                Button("+ File / + Folder") {
+                    viewModel.presentAttachmentPicker()
+                }
+                .buttonStyle(MonochromeOutlinedButtonStyle())
+                .frame(minHeight: 28)
+                .accessibilityLabel("Attach Files or Add Folders")
+
+                TextField("Type a message (use 'search:' on a new line for search operators)…", text: $viewModel.promptDraft)
+                    .monochromeFieldOutline(theme)
+                    .onSubmit {
+                        viewModel.submitPromptPreview()
+                    }
+                    .accessibilityLabel("Message Prompt Text Field")
+
+                Button("Review Send") {
+                    viewModel.showingRedactionPreview = true
+                }
+                .buttonStyle(MonochromeOutlinedButtonStyle())
+                .frame(minHeight: 28)
+                .disabled(viewModel.isCloudPrivateFolder || viewModel.promptDraft.isEmpty || viewModel.isSendingTurn)
+                .accessibilityLabel("Review Redacted Payload Before Sending")
+
+                if viewModel.isSendingTurn {
+                    Button("Stop") {
+                        viewModel.cancelActiveSend()
+                    }
+                    .buttonStyle(MonochromeOutlinedButtonStyle(lineWidth: 1.5, prominentWeight: true))
+                    .frame(minHeight: 28)
+                    .accessibilityLabel("Stop Active AI Request")
+                } else {
+                    Button("Send") {
+                        viewModel.submitPromptPreview()
+                    }
+                    .buttonStyle(MonochromeOutlinedButtonStyle(lineWidth: 1.5, prominentWeight: true))
+                    .frame(minHeight: 28)
+                    .disabled(viewModel.promptDraft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+                    .accessibilityLabel("Send Message Prompt")
+                }
+
+                Toggle("Deep Research", isOn: $viewModel.isDeepResearchEnabled)
+                    .toggleStyle(MonochromeToggleButtonStyle())
+                    .frame(minHeight: 28)
+                    .accessibilityLabel("Toggle Deep Research Mode")
+            }
+        }
+        .padding()
+        .background(theme.surface)
+        .foregroundStyle(theme.foreground)
+        .overlay(alignment: .trailing) {
+            if viewModel.paneVisibility.isInspectorVisible {
+                Rectangle()
+                    .fill(theme.subtleOutline)
+                    .frame(width: 1)
+            }
+        }
+        .frame(minWidth: 320, idealWidth: 460, maxWidth: .infinity, maxHeight: .infinity)
+    }
+
+    private var inspectorPane: some View {
+        ScrollView {
+            VStack(alignment: .leading, spacing: 14) {
+                inspectorInstructionsSection
+                MonochromeDivider()
+                inspectorCloudPrivateSection
+                MonochromeDivider()
+                inspectorCatalogueSchemeSection
+                MonochromeDivider()
+                inspectorReferencesSection
+                if !viewModel.attachedItemDescriptions.isEmpty {
+                    MonochromeDivider()
+                    inspectorAttachmentsSection
+                }
+            }
+            .padding(14)
+            .frame(maxWidth: .infinity, alignment: .leading)
+        }
+        .background(theme.surface)
+        .foregroundStyle(theme.foreground)
+        .frame(
+            minWidth: 260,
+            idealWidth: 300,
+            maxWidth: viewModel.paneVisibility.visibleCount == 1 ? .infinity : 480,
+            maxHeight: .infinity
+        )
+    }
+
+    private var inspectorInstructionsSection: some View {
+        VStack(alignment: .leading, spacing: 6) {
+            Text("Instructions Scope")
+                .font(.subheadline.weight(.semibold))
+                .foregroundStyle(theme.foreground)
+
+            Picker("Instructions Scope", selection: $viewModel.inspectorScope) {
+                ForEach(InspectorInstructionScope.allCases) { scope in
+                    Text(scope.rawValue).tag(scope)
+                }
+            }
+            .labelsHidden()
+            .pickerStyle(.segmented)
+            .frame(maxWidth: .infinity)
+            .accessibilityLabel("Instructions Scope")
+
+            TextEditor(text: $viewModel.scopedInstructionText)
+                .font(.body)
+                .foregroundStyle(theme.foreground)
+                .scrollContentBackground(.hidden)
+                .frame(minHeight: 84, maxHeight: 140)
+                .padding(6)
+                .monochromeCardOutline(theme)
+                .accessibilityLabel("Natural Language Custom Instructions")
+
+            HStack(spacing: 8) {
+                Text(viewModel.scopedInstructionSavedOnDisk
+                    ? "Saved: \(viewModel.scopedInstructionRelativePath)"
+                    : "Target: \(viewModel.scopedInstructionRelativePath)")
+                    .font(.caption2)
+                    .foregroundStyle(theme.secondaryForeground)
+                    .lineLimit(1)
+                    .truncationMode(.middle)
+                Spacer()
+                Button("Save Instructions") {
+                    viewModel.saveScopedInstructionToVault()
+                }
+                .buttonStyle(MonochromeOutlinedButtonStyle())
+                .frame(minHeight: 28)
+                .accessibilityLabel("Save Scoped Instructions to Vault")
+            }
+        }
+    }
+
+    private var inspectorCloudPrivateSection: some View {
+        VStack(alignment: .leading, spacing: 4) {
+            Toggle("Cloud-Private Folder", isOn: Binding(
+                get: { viewModel.isCloudPrivateFolder },
+                set: { viewModel.setCloudPrivateFolder($0) }
+            ))
+            .disabled(viewModel.inheritedCloudPrivateFromParent)
+            .accessibilityLabel("Seal Folder as Cloud-Private")
+            Text(viewModel.inheritedCloudPrivateFromParent
+                ? "Inherited from a parent folder's _project.md — remains strictly on this Mac and never enters EgressGate."
+                : "Cloud-Private folders are saved in _project.md, remain strictly on this Mac, and never enter EgressGate.")
+                .font(.caption)
+                .foregroundStyle(theme.secondaryForeground)
+                .fixedSize(horizontal: false, vertical: true)
+        }
+    }
+
+    private var inspectorCatalogueSchemeSection: some View {
+        VStack(alignment: .leading, spacing: 6) {
+            Text("Catalogue Scheme")
+                .font(.subheadline.weight(.semibold))
+                .foregroundStyle(theme.foreground)
+            Picker("Catalogue Scheme", selection: $viewModel.activeClassificationScheme) {
+                Text("LCC (Default)").tag(ClassificationScheme.lcc)
+                Text("1876 Decimal").tag(ClassificationScheme.decimal1876PD)
+                Text("ANZSRC 2020").tag(ClassificationScheme.anzsrc2020CCBY4)
+            }
+            .labelsHidden()
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .accessibilityLabel("Catalogue Scheme")
+            Text("Sentence-First 4-Tier Memory Hierarchy: Sentence in Encapsulated Paragraph -> Surrounding Paragraphs -> Entire Note -> Entire Dataset (\(viewModel.sentenceMemoryCount) sentence memories • \(viewModel.lastMemoryAnalysisOriginLabel)).")
+                .font(.caption2)
+                .foregroundStyle(theme.secondaryForeground)
+                .fixedSize(horizontal: false, vertical: true)
+        }
+    }
+
+    private var inspectorReferencesSection: some View {
+        VStack(alignment: .leading, spacing: 8) {
+            Text("References (+ URL)")
+                .font(.subheadline.weight(.semibold))
+                .foregroundStyle(theme.foreground)
+            TextField("https://…", text: $viewModel.referenceURLInput)
+                .monochromeFieldOutline(theme)
+                .accessibilityLabel("Reference URL Input")
+            Button("+ Add Reference URL") {
+                viewModel.addReferenceURLRow()
+            }
+            .buttonStyle(MonochromeOutlinedButtonStyle())
+            .frame(maxWidth: .infinity, minHeight: 28)
+            Text(viewModel.isWebGroundingEnabledViaURL ? "Web Search: ON (Provider Tool)" : "Web Search: OFF (Vault Only)")
+                .font(.caption)
+                .foregroundStyle(theme.secondaryForeground)
+            ForEach(viewModel.activeReferenceURLs, id: \.self) { url in
+                HStack(spacing: 6) {
+                    Text(url)
+                        .font(.caption2)
+                        .foregroundStyle(theme.foreground)
+                        .lineLimit(1)
+                        .truncationMode(.middle)
+                    Spacer()
+                    Button("Remove") {
+                        viewModel.removeReferenceURL(url)
+                    }
+                    .buttonStyle(MonochromeOutlinedButtonStyle())
+                    .frame(minHeight: 24)
+                }
+                .padding(6)
+                .monochromeCardOutline(theme, subtle: true)
+            }
+        }
+    }
+
+    private var inspectorAttachmentsSection: some View {
+        VStack(alignment: .leading, spacing: 6) {
+            Text("Attachments (In-Place)")
+                .font(.subheadline.weight(.semibold))
+                .foregroundStyle(theme.foreground)
+            ForEach(viewModel.attachedItemDescriptions, id: \.self) { item in
+                Text(item)
+                    .font(.caption2)
+                    .foregroundStyle(theme.foreground)
+                    .padding(6)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .monochromeCardOutline(theme, subtle: true)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
+        }
+    }
+
+    private var paneToolbarButtons: some View {
+        HStack(spacing: 8) {
+            Toggle(isOn: Binding(
+                get: { viewModel.paneVisibility.isNotesListVisible },
+                set: { viewModel.setWorkspacePaneVisible($0, for: .notesList) }
+            )) {
+                Label("Notes & Search", systemImage: "list.bullet.rectangle")
+            }
+            .toggleStyle(MonochromeToggleButtonStyle())
+            .disabled(viewModel.paneVisibility.isNotesListVisible && !viewModel.paneVisibility.canFold(.notesList))
+            .help(viewModel.paneVisibility.isNotesListVisible ? "Fold Notes & Search Pane (⌥⌘1)" : "Expand Notes & Search Pane (⌥⌘1)")
+            .accessibilityLabel(viewModel.paneVisibility.isNotesListVisible ? "Fold Notes & Search Pane" : "Expand Notes & Search Pane")
+
+            Toggle(isOn: Binding(
+                get: { viewModel.paneVisibility.isConversationVisible },
+                set: { viewModel.setWorkspacePaneVisible($0, for: .conversation) }
+            )) {
+                Label("Conversation", systemImage: "text.bubble")
+            }
+            .toggleStyle(MonochromeToggleButtonStyle())
+            .disabled(viewModel.paneVisibility.isConversationVisible && !viewModel.paneVisibility.canFold(.conversation))
+            .help(viewModel.paneVisibility.isConversationVisible ? "Fold Conversation Pane (⌥⌘2)" : "Expand Conversation Pane (⌥⌘2)")
+            .accessibilityLabel(viewModel.paneVisibility.isConversationVisible ? "Fold Conversation Pane" : "Expand Conversation Pane")
+
+            Toggle(isOn: Binding(
+                get: { viewModel.paneVisibility.isInspectorVisible },
+                set: { viewModel.setWorkspacePaneVisible($0, for: .inspector) }
+            )) {
+                Label("Inspector", systemImage: "sidebar.right")
+            }
+            .toggleStyle(MonochromeToggleButtonStyle())
+            .disabled(viewModel.paneVisibility.isInspectorVisible && !viewModel.paneVisibility.canFold(.inspector))
+            .help(viewModel.paneVisibility.isInspectorVisible ? "Fold Inspector Pane (⌥⌘3)" : "Expand Inspector Pane (⌥⌘3)")
+            .accessibilityLabel(viewModel.paneVisibility.isInspectorVisible ? "Fold Inspector Pane" : "Expand Inspector Pane")
+        }
+        .labelStyle(.iconOnly)
+        .padding(.horizontal, 2)
+    }
+
+    private func documentationSheetView(for sheet: ActiveDocumentationSheet) -> some View {
+        VStack(alignment: .leading, spacing: 12) {
+            HStack {
+                Text(sheet.windowTitle)
+                    .font(.headline)
+                    .foregroundStyle(theme.foreground)
+                Spacer()
+                Button("Close") {
+                    viewModel.activeDocSheet = nil
+                }
+                .buttonStyle(MonochromeOutlinedButtonStyle())
+                .frame(minWidth: 44, minHeight: 28)
+                .accessibilityLabel("Close Documentation Sheet")
+            }
+            MonochromeDivider()
+            ScrollView {
+                FormattedMarkdownDocumentView(
+                    markdown: Self.loadBundledSheetMarkdown(for: sheet),
+                    suppressLeadingTitleMatching: sheet.windowTitle
+                )
+                .padding(10)
+            }
+            .monochromeCardOutline(theme, subtle: true)
+        }
+        .padding(20)
+        .background(theme.surface)
+        .foregroundStyle(theme.foreground)
+        .tint(.blue)
+        .frame(minWidth: 640, minHeight: 460)
+        .preferredColorScheme(viewModel.preferredSwiftUIColorScheme)
+    }
+
+    private var redactionPreviewSheetView: some View {
+        let preview = viewModel.liveRedactionPreview
+        return VStack(alignment: .leading, spacing: 12) {
+            Text("Review What Will Be Sent")
+                .font(.headline)
+            Text(preview.limitationNotice)
+                .font(.caption)
+                .foregroundStyle(theme.secondaryForeground)
+            ScrollView {
+                Text(preview.redactedText.isEmpty ? "(Empty prompt)" : preview.redactedText)
+                    .foregroundStyle(theme.foreground)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .padding(10)
+                    .monochromeCardOutline(theme)
+                    .textSelection(.enabled)
+            }
+            HStack {
+                Spacer()
+                Button("Close Preview") {
+                    viewModel.showingRedactionPreview = false
+                }
+                .buttonStyle(MonochromeOutlinedButtonStyle())
+                .frame(minWidth: 64, minHeight: 28)
+
+                Button(viewModel.isDeepResearchEnabled ? "Run Deep Research" : "Approve & Send") {
+                    viewModel.showingRedactionPreview = false
+                    if viewModel.isDeepResearchEnabled {
+                        viewModel.runDeepResearchOnSelectedFolder()
+                    } else {
+                        viewModel.submitPromptPreview()
+                    }
+                }
+                .buttonStyle(MonochromeOutlinedButtonStyle(lineWidth: 1.5, prominentWeight: true))
+                .frame(minWidth: 110, minHeight: 28)
+                .disabled(viewModel.promptDraft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty && !viewModel.isDeepResearchEnabled)
+            }
+        }
+        .padding(20)
+        .background(theme.surface)
+        .foregroundStyle(theme.foreground)
+        .tint(.blue)
+        .frame(minWidth: 540, minHeight: 340)
+        .preferredColorScheme(viewModel.preferredSwiftUIColorScheme)
+    }
+
+    @ViewBuilder
+    private var crisisNoticeSheetView: some View {
+        if let notice = viewModel.pendingCrisisNotice {
+            VStack(alignment: .leading, spacing: 12) {
+                Text(notice.headline)
+                    .font(.title3.weight(.bold))
+                Text(notice.emergencyLine)
+                    .font(.headline)
+                Text(notice.crisisLifeline)
+                    .font(.headline)
+                Text(notice.limitationNote)
                     .font(.caption)
                     .foregroundStyle(theme.secondaryForeground)
                 HStack {
                     Spacer()
                     Button("Cancel") {
-                        viewModel.showingDeleteConfirmation = false
+                        viewModel.pendingCrisisNotice = nil
                     }
                     .buttonStyle(MonochromeOutlinedButtonStyle())
                     .frame(minWidth: 64, minHeight: 28)
-                    Button("Move Note to Trash") {
-                        viewModel.confirmLocalTrashDeletion()
+                    Button("Continue Sending") {
+                        viewModel.approvePendingCrisisAndContinue()
                     }
                     .buttonStyle(MonochromeOutlinedButtonStyle(lineWidth: 1.5, prominentWeight: true))
                     .frame(minWidth: 120, minHeight: 28)
@@ -2359,9 +2295,135 @@ struct SheafmarkMainWindowView: View {
             .background(theme.surface)
             .foregroundStyle(theme.foreground)
             .tint(.blue)
-            .frame(width: 500)
+            .frame(width: 480)
             .preferredColorScheme(viewModel.preferredSwiftUIColorScheme)
         }
+    }
+
+    @ViewBuilder
+    private var hostConsentSheetView: some View {
+        if let disclosure = viewModel.pendingHostConsentDisclosure {
+            VStack(alignment: .leading, spacing: 12) {
+                Text("Authorise External AI Host (\(disclosure.destinationHost))?")
+                    .font(.headline)
+                Text("Sheafmark will transmit only the following redacted payload categories directly from your Mac to \(disclosure.destinationHost):")
+                    .font(.subheadline)
+                ForEach(disclosure.payloadCategories, id: \.self) { category in
+                    Text("• \(category)")
+                        .font(.body)
+                }
+                if let freeWarning = disclosure.freeTierTrainingWarning {
+                    Text(freeWarning)
+                        .font(.caption.weight(.semibold))
+                        .foregroundStyle(theme.foreground)
+                        .padding(8)
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                        .monochromeCardOutline(theme)
+                }
+                Text(disclosure.professionalPrivilegeWarning)
+                    .font(.caption)
+                    .foregroundStyle(theme.secondaryForeground)
+                Text(disclosure.revocationNotice)
+                    .font(.caption)
+                    .foregroundStyle(theme.secondaryForeground)
+                HStack {
+                    Spacer()
+                    Button("Cancel") {
+                        viewModel.pendingHostConsentDisclosure = nil
+                    }
+                    .buttonStyle(MonochromeOutlinedButtonStyle())
+                    .frame(minWidth: 64, minHeight: 28)
+                    Button("Grant Consent & Continue") {
+                        viewModel.approvePendingHostConsentAndContinue()
+                    }
+                    .buttonStyle(MonochromeOutlinedButtonStyle(lineWidth: 1.5, prominentWeight: true))
+                    .frame(minWidth: 150, minHeight: 28)
+                }
+            }
+            .padding(20)
+            .background(theme.surface)
+            .foregroundStyle(theme.foreground)
+            .tint(.blue)
+            .frame(width: 540)
+            .preferredColorScheme(viewModel.preferredSwiftUIColorScheme)
+        }
+    }
+
+    @ViewBuilder
+    private var costConfirmationSheetView: some View {
+        if let eval = viewModel.pendingCostConfirmation {
+            VStack(alignment: .leading, spacing: 12) {
+                Text("Confirm Paid Model Estimate (\(eval.modelID))")
+                    .font(.headline)
+                Text(String(format: "Estimated cost: USD %.4f (approx. AUD %.4f) • Monthly ceiling: AUD %.0f", eval.estimatedCostUSD, eval.estimatedCostAUD ?? (eval.estimatedCostUSD * 1.55), viewModel.monthlyAUDCeiling))
+                    .font(.body)
+                if eval.overrodeMistakenUserFreeToggle {
+                    Text("Notice: This model is priced as Paid in the \(eval.catalogDateISO) catalog, overriding a Free Tier toggle for billing safety.")
+                        .font(.caption.weight(.semibold))
+                        .foregroundStyle(theme.foreground)
+                        .padding(8)
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                        .monochromeCardOutline(theme)
+                }
+                HStack {
+                    Spacer()
+                    Button("Cancel") {
+                        viewModel.pendingCostConfirmation = nil
+                    }
+                    .buttonStyle(MonochromeOutlinedButtonStyle())
+                    .frame(minWidth: 64, minHeight: 28)
+                    Button("Approve Cost & Send") {
+                        viewModel.approvePendingCostAndContinue()
+                    }
+                    .buttonStyle(MonochromeOutlinedButtonStyle(lineWidth: 1.5, prominentWeight: true))
+                    .frame(minWidth: 140, minHeight: 28)
+                }
+            }
+            .padding(20)
+            .background(theme.surface)
+            .foregroundStyle(theme.foreground)
+            .tint(.blue)
+            .frame(width: 480)
+            .preferredColorScheme(viewModel.preferredSwiftUIColorScheme)
+        }
+    }
+
+    private var deleteConfirmationSheetView: some View {
+        VStack(alignment: .leading, spacing: 12) {
+            Text("Delete Note From Local Vault & Index?")
+                .font(.headline)
+            Text("This moves the selected Markdown file to your Mac's Trash, deletes its container SQLite FTS5 rows, and refreshes your AI memories overview.")
+                .font(.body)
+            if !viewModel.citingResearchReportsForPendingDelete.isEmpty {
+                Text("Citing _research/ syntheses referencing this note:")
+                    .font(.subheadline)
+                ForEach(viewModel.citingResearchReportsForPendingDelete, id: \.self) { reportPath in
+                    Text("• \(reportPath)").font(.caption)
+                }
+            }
+            Text("Important: Local deletion cannot erase text previously transmitted to an external AI provider, cloud-drive version history, or Time Machine backups.")
+                .font(.caption)
+                .foregroundStyle(theme.secondaryForeground)
+            HStack {
+                Spacer()
+                Button("Cancel") {
+                    viewModel.showingDeleteConfirmation = false
+                }
+                .buttonStyle(MonochromeOutlinedButtonStyle())
+                .frame(minWidth: 64, minHeight: 28)
+                Button("Move Note to Trash") {
+                    viewModel.confirmLocalTrashDeletion()
+                }
+                .buttonStyle(MonochromeOutlinedButtonStyle(lineWidth: 1.5, prominentWeight: true))
+                .frame(minWidth: 120, minHeight: 28)
+            }
+        }
+        .padding(20)
+        .background(theme.surface)
+        .foregroundStyle(theme.foreground)
+        .tint(.blue)
+        .frame(width: 500)
+        .preferredColorScheme(viewModel.preferredSwiftUIColorScheme)
     }
 
     private static func loadBundledSheetMarkdown(for sheet: ActiveDocumentationSheet) -> String {
@@ -2510,247 +2572,14 @@ struct SheafmarkSettingsSheetView: View {
             }
 
             TabView {
-                // Tab 1: Pure Black/White + Blue Accent Light Mode / Dark Mode Toggle
-                ScrollView {
-                    VStack(alignment: .leading, spacing: 14) {
-                        VStack(alignment: .leading, spacing: 10) {
-                            Text("Light Mode / Dark Mode")
-                                .font(.subheadline.weight(.semibold))
-                                .foregroundStyle(theme.foreground)
-
-                            Toggle("Dark Mode", isOn: Binding(
-                                get: { effectiveIsDarkMode },
-                                set: { viewModel.setDarkModeEnabled($0) }
-                            ))
-                            .accessibilityLabel("Toggle Dark Mode")
-
-                            Toggle("Match macOS System Appearance", isOn: Binding(
-                                get: { viewModel.appearanceMode == .system },
-                                set: { viewModel.setMatchSystemAppearance($0) }
-                            ))
-                            .accessibilityLabel("Match macOS System Appearance")
-
-                            MonochromeDivider()
-
-                            LabeledContent(
-                                "Active Colour Scheme",
-                                value: effectiveIsDarkMode
-                                    ? "Dark Mode (Black / White + Blue)"
-                                    : "Light Mode (White / Black + Blue)"
-                            )
-                            .foregroundStyle(theme.foreground)
-
-                            Text(
-                                viewModel.appearanceMode == .system
-                                    ? "Currently matching macOS System Settings automatically. Flip Dark Mode on or off anytime to switch directly between pure Black/White Dark and Light modes (with blue interactive accents)."
-                                    : "Using high-contrast \(effectiveIsDarkMode ? "Black & White Dark Mode" : "White & Black Light Mode") with crisp outlines and blue interactive accents across all panes, editors, and sheets."
-                            )
-                            .font(.caption)
-                            .foregroundStyle(theme.secondaryForeground)
-                            .fixedSize(horizontal: false, vertical: true)
-                        }
-                        .padding(12)
-                        .frame(maxWidth: .infinity, alignment: .leading)
-                        .monochromeCardOutline(theme)
-
-                        VStack(alignment: .leading, spacing: 8) {
-                            Text("Monochrome Surface & Outline Preview")
-                                .font(.subheadline.weight(.semibold))
-                                .foregroundStyle(theme.foreground)
-                            Text("Pure Black/White surfaces and crisp high-contrast outlines keep text, inputs, and buttons readable in both Light and Dark modes while keeping active interactive highlights blue.")
-                                .font(.caption)
-                                .foregroundStyle(theme.secondaryForeground)
-                                .fixedSize(horizontal: false, vertical: true)
-                            HStack(spacing: 8) {
-                                Text("Outlined Control")
-                                    .font(.caption.weight(.medium))
-                                    .foregroundStyle(theme.foreground)
-                                    .padding(.horizontal, 10)
-                                    .padding(.vertical, 5)
-                                    .monochromeCardOutline(theme)
-                                Text("Active Blue Accent")
-                                    .font(.caption.weight(.medium))
-                                    .foregroundStyle(Color.white)
-                                    .padding(.horizontal, 10)
-                                    .padding(.vertical, 5)
-                                    .background(theme.accentBlue)
-                                    .clipShape(RoundedRectangle(cornerRadius: 6))
-                            }
-                        }
-                        .padding(12)
-                        .frame(maxWidth: .infinity, alignment: .leading)
-                        .monochromeCardOutline(theme)
-                    }
-                    .padding(12)
-                }
-                .background(theme.surface)
-                .tabItem { Text("Appearance") }
-
-                // Tab 2: Customizable AI Model Dropdown Order
-                VStack(alignment: .leading, spacing: 10) {
-                    Text("Customize Model Dropdown Order (Top to Bottom)")
-                        .font(.subheadline.weight(.semibold))
-                        .foregroundStyle(theme.foreground)
-                    List {
-                        ForEach(viewModel.modelPreferences.orderedModelIDs, id: \.self) { modelID in
-                            HStack {
-                                Text(modelID)
-                                    .foregroundStyle(theme.foreground)
-                                Spacer()
-                                Button("Move Up") {
-                                    viewModel.moveModelUp(modelID)
-                                }
-                                .buttonStyle(MonochromeOutlinedButtonStyle())
-                                .frame(minHeight: 24)
-                                Button("Move Down") {
-                                    viewModel.moveModelDown(modelID)
-                                }
-                                .buttonStyle(MonochromeOutlinedButtonStyle())
-                                .frame(minHeight: 24)
-                            }
-                            .padding(.vertical, 2)
-                            .listRowBackground(theme.surface)
-                        }
-                    }
-                    .scrollContentBackground(.hidden)
-                    .background(theme.surface)
-                    .monochromeCardOutline(theme, subtle: true)
-                }
-                .padding()
-                .background(theme.surface)
-                .tabItem { Text("AI Models") }
-
-                // Tab 3: Unlimited `+` API Key Vault (Zero Preset Keys, Default Paid, This-Device-Only Keychain)
-                VStack(alignment: .leading, spacing: 10) {
-                    Text(APIKeyProfileRegistryActor.deviceOnlyKeychainDisclosure)
-                        .font(.caption)
-                        .foregroundStyle(theme.secondaryForeground)
-
-                    VStack(alignment: .leading, spacing: 8) {
-                        TextField("Nickname", text: $viewModel.newKeyNickname)
-                            .monochromeFieldOutline(theme)
-                        Picker("Provider", selection: $viewModel.newKeyProvider) {
-                            ForEach(ProviderPickerOption.allCases) { opt in
-                                Text(opt.rawValue).tag(opt)
-                            }
-                        }
-                        if viewModel.newKeyProvider == .customHTTPS {
-                            TextField("https://custom-host.example/v1", text: $viewModel.newKeyCustomHostURL)
-                                .monochromeFieldOutline(theme)
-                            Toggle("Confirm Custom Host Jurisdiction & Privacy Terms", isOn: $viewModel.newKeyCustomJurisdictionConfirmed)
-                        }
-                        SecureField("API Key (stored strictly in Keychain)", text: $viewModel.newKeySecretInput)
-                            .monochromeFieldOutline(theme)
-                        Toggle("Free Tier (default OFF = Paid for cost safety)", isOn: $viewModel.newKeyDeclaredFreeTier)
-                        Button("+ Add API Key Row") {
-                            viewModel.addPlusAPIKeyFromSettings()
-                        }
-                        .buttonStyle(MonochromeOutlinedButtonStyle())
-                        .frame(minHeight: 28)
-                    }
-                    .padding(10)
-                    .monochromeCardOutline(theme)
-
-                    List {
-                        ForEach(viewModel.apiKeyProfiles) { row in
-                            HStack {
-                                Text("\(row.nickname) (\(row.maskedKeySuffix))")
-                                    .foregroundStyle(theme.foreground)
-                                Spacer()
-                                Text(row.userDeclaredFreeTier ? "Free" : "Paid")
-                                    .font(.caption)
-                                    .foregroundStyle(theme.secondaryForeground)
-                                Button("Remove") {
-                                    viewModel.deleteAPIKeyProfile(row.id)
-                                }
-                                .buttonStyle(MonochromeOutlinedButtonStyle())
-                                .frame(minHeight: 24)
-                            }
-                            .listRowBackground(theme.surface)
-                        }
-                    }
-                    .scrollContentBackground(.hidden)
-                    .background(theme.surface)
-                    .monochromeCardOutline(theme, subtle: true)
-                }
-                .padding()
-                .background(theme.surface)
-                .tabItem { Text("API Keys (+)") }
-
-                // Tab 4: Vault, Spending Ceiling, Guideline 5.1.2(i) Consent & Diagnostics
-                ScrollView {
-                    VStack(alignment: .leading, spacing: 14) {
-                        VStack(alignment: .leading, spacing: 10) {
-                            LabeledContent("Active Vault Folder", value: viewModel.vaultRootURL.lastPathComponent)
-                            Button("Switch Vault Folder…") {
-                                viewModel.switchVaultFolder()
-                            }
-                            .buttonStyle(MonochromeOutlinedButtonStyle())
-                            .frame(minHeight: 28)
-
-                            MonochromeDivider()
-
-                            Stepper(
-                                "Monthly Paid Spending Ceiling: AUD \(Int(viewModel.monthlyAUDCeiling))",
-                                value: $viewModel.monthlyAUDCeiling,
-                                in: 5...500,
-                                step: 5
-                            )
-                            .onChange(of: viewModel.monthlyAUDCeiling) { _, _ in
-                                viewModel.applyMonthlyAUDCeilingChange()
-                            }
-                        }
-                        .padding(12)
-                        .frame(maxWidth: .infinity, alignment: .leading)
-                        .monochromeCardOutline(theme)
-
-                        VStack(alignment: .leading, spacing: 8) {
-                            Text("Outbound Host Permissions (Guideline 5.1.2(i))")
-                                .font(.subheadline.weight(.semibold))
-                                .foregroundStyle(theme.foreground)
-                            if viewModel.consentedHostsList.isEmpty {
-                                Text("No external AI hosts authorised yet (100% local).")
-                                    .font(.caption)
-                                    .foregroundStyle(theme.secondaryForeground)
-                            } else {
-                                ForEach(viewModel.consentedHostsList, id: \.self) { host in
-                                    HStack {
-                                        Text(host)
-                                            .foregroundStyle(theme.foreground)
-                                        Spacer()
-                                        Button("Withdraw Consent") {
-                                            viewModel.revokeHostConsent(host)
-                                        }
-                                        .buttonStyle(MonochromeOutlinedButtonStyle())
-                                        .frame(minHeight: 24)
-                                    }
-                                    .padding(6)
-                                    .monochromeCardOutline(theme, subtle: true)
-                                }
-                            }
-                        }
-                        .padding(12)
-                        .frame(maxWidth: .infinity, alignment: .leading)
-                        .monochromeCardOutline(theme)
-
-                        VStack(alignment: .leading, spacing: 8) {
-                            Text("Privacy & Diagnostics")
-                                .font(.subheadline.weight(.semibold))
-                                .foregroundStyle(theme.foreground)
-                            Button("Wipe Transient Diagnostics Buffer") {
-                                viewModel.wipeTransientDiagnostics()
-                            }
-                            .buttonStyle(MonochromeOutlinedButtonStyle())
-                            .frame(minHeight: 28)
-                        }
-                        .padding(12)
-                        .frame(maxWidth: .infinity, alignment: .leading)
-                        .monochromeCardOutline(theme)
-                    }
-                    .padding(12)
-                }
-                .background(theme.surface)
-                .tabItem { Text("Vault & Privacy") }
+                appearanceSettingsTab
+                    .tabItem { Text("Appearance") }
+                aiModelsSettingsTab
+                    .tabItem { Text("AI Models") }
+                apiKeysSettingsTab
+                    .tabItem { Text("API Keys (+)") }
+                vaultPrivacySettingsTab
+                    .tabItem { Text("Vault & Privacy") }
             }
         }
         .padding(20)
@@ -2758,5 +2587,247 @@ struct SheafmarkSettingsSheetView: View {
         .foregroundStyle(theme.foreground)
         .tint(.blue)
         .frame(minWidth: 640, minHeight: 480)
+    }
+
+    private var appearanceSettingsTab: some View {
+        ScrollView {
+            VStack(alignment: .leading, spacing: 14) {
+                VStack(alignment: .leading, spacing: 10) {
+                    Text("Light Mode / Dark Mode")
+                        .font(.subheadline.weight(.semibold))
+                        .foregroundStyle(theme.foreground)
+
+                    Toggle("Dark Mode", isOn: Binding(
+                        get: { effectiveIsDarkMode },
+                        set: { viewModel.setDarkModeEnabled($0) }
+                    ))
+                    .accessibilityLabel("Toggle Dark Mode")
+
+                    Toggle("Match macOS System Appearance", isOn: Binding(
+                        get: { viewModel.appearanceMode == .system },
+                        set: { viewModel.setMatchSystemAppearance($0) }
+                    ))
+                    .accessibilityLabel("Match macOS System Appearance")
+
+                    MonochromeDivider()
+
+                    LabeledContent(
+                        "Active Colour Scheme",
+                        value: effectiveIsDarkMode
+                            ? "Dark Mode (Black / White + Blue)"
+                            : "Light Mode (White / Black + Blue)"
+                    )
+                    .foregroundStyle(theme.foreground)
+
+                    Text(
+                        viewModel.appearanceMode == .system
+                            ? "Currently matching macOS System Settings automatically. Flip Dark Mode on or off anytime to switch directly between pure Black/White Dark and Light modes (with blue interactive accents)."
+                            : "Using high-contrast \(effectiveIsDarkMode ? "Black & White Dark Mode" : "White & Black Light Mode") with crisp outlines and blue interactive accents across all panes, editors, and sheets."
+                    )
+                    .font(.caption)
+                    .foregroundStyle(theme.secondaryForeground)
+                    .fixedSize(horizontal: false, vertical: true)
+                }
+                .padding(12)
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .monochromeCardOutline(theme)
+
+                VStack(alignment: .leading, spacing: 8) {
+                    Text("Monochrome Surface & Outline Preview")
+                        .font(.subheadline.weight(.semibold))
+                        .foregroundStyle(theme.foreground)
+                    Text("Pure Black/White surfaces and crisp high-contrast outlines keep text, inputs, and buttons readable in both Light and Dark modes while keeping active interactive highlights blue.")
+                        .font(.caption)
+                        .foregroundStyle(theme.secondaryForeground)
+                        .fixedSize(horizontal: false, vertical: true)
+                    HStack(spacing: 8) {
+                        Text("Outlined Control")
+                            .font(.caption.weight(.medium))
+                            .foregroundStyle(theme.foreground)
+                            .padding(.horizontal, 10)
+                            .padding(.vertical, 5)
+                            .monochromeCardOutline(theme)
+                        Text("Active Blue Accent")
+                            .font(.caption.weight(.medium))
+                            .foregroundStyle(Color.white)
+                            .padding(.horizontal, 10)
+                            .padding(.vertical, 5)
+                            .background(theme.accentBlue)
+                            .clipShape(RoundedRectangle(cornerRadius: 6))
+                    }
+                }
+                .padding(12)
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .monochromeCardOutline(theme)
+            }
+            .padding(12)
+        }
+        .background(theme.surface)
+    }
+
+    private var aiModelsSettingsTab: some View {
+        VStack(alignment: .leading, spacing: 10) {
+            Text("Customize Model Dropdown Order (Top to Bottom)")
+                .font(.subheadline.weight(.semibold))
+                .foregroundStyle(theme.foreground)
+            List {
+                ForEach(viewModel.modelPreferences.orderedModelIDs, id: \.self) { modelID in
+                    HStack {
+                        Text(modelID)
+                            .foregroundStyle(theme.foreground)
+                        Spacer()
+                        Button("Move Up") {
+                            viewModel.moveModelUp(modelID)
+                        }
+                        .buttonStyle(MonochromeOutlinedButtonStyle())
+                        .frame(minHeight: 24)
+                        Button("Move Down") {
+                            viewModel.moveModelDown(modelID)
+                        }
+                        .buttonStyle(MonochromeOutlinedButtonStyle())
+                        .frame(minHeight: 24)
+                    }
+                    .padding(.vertical, 2)
+                    .listRowBackground(theme.surface)
+                }
+            }
+            .scrollContentBackground(.hidden)
+            .background(theme.surface)
+            .monochromeCardOutline(theme, subtle: true)
+        }
+        .padding()
+        .background(theme.surface)
+    }
+
+    private var apiKeysSettingsTab: some View {
+        VStack(alignment: .leading, spacing: 10) {
+            Text(APIKeyProfileRegistryActor.deviceOnlyKeychainDisclosure)
+                .font(.caption)
+                .foregroundStyle(theme.secondaryForeground)
+
+            VStack(alignment: .leading, spacing: 8) {
+                TextField("Nickname", text: $viewModel.newKeyNickname)
+                    .monochromeFieldOutline(theme)
+                Picker("Provider", selection: $viewModel.newKeyProvider) {
+                    ForEach(ProviderPickerOption.allCases) { opt in
+                        Text(opt.rawValue).tag(opt)
+                    }
+                }
+                if viewModel.newKeyProvider == .customHTTPS {
+                    TextField("https://custom-host.example/v1", text: $viewModel.newKeyCustomHostURL)
+                        .monochromeFieldOutline(theme)
+                    Toggle("Confirm Custom Host Jurisdiction & Privacy Terms", isOn: $viewModel.newKeyCustomJurisdictionConfirmed)
+                }
+                SecureField("API Key (stored strictly in Keychain)", text: $viewModel.newKeySecretInput)
+                    .monochromeFieldOutline(theme)
+                Toggle("Free Tier (default OFF = Paid for cost safety)", isOn: $viewModel.newKeyDeclaredFreeTier)
+                Button("+ Add API Key Row") {
+                    viewModel.addPlusAPIKeyFromSettings()
+                }
+                .buttonStyle(MonochromeOutlinedButtonStyle())
+                .frame(minHeight: 28)
+            }
+            .padding(10)
+            .monochromeCardOutline(theme)
+
+            List {
+                ForEach(viewModel.apiKeyProfiles) { row in
+                    HStack {
+                        Text("\(row.nickname) (\(row.maskedKeySuffix))")
+                            .foregroundStyle(theme.foreground)
+                        Spacer()
+                        Text(row.userDeclaredFreeTier ? "Free" : "Paid")
+                            .font(.caption)
+                            .foregroundStyle(theme.secondaryForeground)
+                        Button("Remove") {
+                            viewModel.deleteAPIKeyProfile(row.id)
+                        }
+                        .buttonStyle(MonochromeOutlinedButtonStyle())
+                        .frame(minHeight: 24)
+                    }
+                    .listRowBackground(theme.surface)
+                }
+            }
+            .scrollContentBackground(.hidden)
+            .background(theme.surface)
+            .monochromeCardOutline(theme, subtle: true)
+        }
+        .padding()
+        .background(theme.surface)
+    }
+
+    private var vaultPrivacySettingsTab: some View {
+        ScrollView {
+            VStack(alignment: .leading, spacing: 14) {
+                VStack(alignment: .leading, spacing: 10) {
+                    LabeledContent("Active Vault Folder", value: viewModel.vaultRootURL.lastPathComponent)
+                    Button("Switch Vault Folder…") {
+                        viewModel.switchVaultFolder()
+                    }
+                    .buttonStyle(MonochromeOutlinedButtonStyle())
+                    .frame(minHeight: 28)
+
+                    MonochromeDivider()
+
+                    Stepper(
+                        "Monthly Paid Spending Ceiling: AUD \(Int(viewModel.monthlyAUDCeiling))",
+                        value: $viewModel.monthlyAUDCeiling,
+                        in: 5...500,
+                        step: 5
+                    )
+                    .onChange(of: viewModel.monthlyAUDCeiling) { _, _ in
+                        viewModel.applyMonthlyAUDCeilingChange()
+                    }
+                }
+                .padding(12)
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .monochromeCardOutline(theme)
+
+                VStack(alignment: .leading, spacing: 8) {
+                    Text("Outbound Host Permissions (Guideline 5.1.2(i))")
+                        .font(.subheadline.weight(.semibold))
+                        .foregroundStyle(theme.foreground)
+                    if viewModel.consentedHostsList.isEmpty {
+                        Text("No external AI hosts authorised yet (100% local).")
+                            .font(.caption)
+                            .foregroundStyle(theme.secondaryForeground)
+                    } else {
+                        ForEach(viewModel.consentedHostsList, id: \.self) { host in
+                            HStack {
+                                Text(host)
+                                    .foregroundStyle(theme.foreground)
+                                Spacer()
+                                Button("Withdraw Consent") {
+                                    viewModel.revokeHostConsent(host)
+                                }
+                                .buttonStyle(MonochromeOutlinedButtonStyle())
+                                .frame(minHeight: 24)
+                            }
+                            .padding(6)
+                            .monochromeCardOutline(theme, subtle: true)
+                        }
+                    }
+                }
+                .padding(12)
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .monochromeCardOutline(theme)
+
+                VStack(alignment: .leading, spacing: 8) {
+                    Text("Privacy & Diagnostics")
+                        .font(.subheadline.weight(.semibold))
+                        .foregroundStyle(theme.foreground)
+                    Button("Wipe Transient Diagnostics Buffer") {
+                        viewModel.wipeTransientDiagnostics()
+                    }
+                    .buttonStyle(MonochromeOutlinedButtonStyle())
+                    .frame(minHeight: 28)
+                }
+                .padding(12)
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .monochromeCardOutline(theme)
+            }
+            .padding(12)
+        }
+        .background(theme.surface)
     }
 }
