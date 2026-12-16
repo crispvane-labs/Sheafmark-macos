@@ -36,3 +36,8 @@ Nothing in this Privacy Policy excludes, restricts, or modifies any non-excludab
 
 ## 8. Contact, Security Reporting & Policy Updates
 For privacy questions or concerns, open `Help > Report a Concern` inside Sheafmark or contact the official support channel listed on the Mac App Store product page. Security vulnerabilities are handled under our 24-hour early-warning and 72-hour disclosure schedule documented in `SECURITY.md`. Material updates will be published on the hosted Privacy Policy page and reflected inside the app with an updated Effective Date.
+
+## Official Website & Legal Documentation
+
+- **Official Website:** [https://www.crispvanelabs.com/](https://www.crispvanelabs.com/)
+- **Privacy Policy:** [https://www.crispvanelabs.com/sheafmark-privacy](https://www.crispvanelabs.com/sheafmark-privacy)

@@ -37,3 +37,8 @@ sh ./scripts/package_macos_app.sh
 - [TRADEMARK_NOTICE.md](./TRADEMARK_NOTICE.md)
 - [THIRD_PARTY_NOTICES.md](./THIRD_PARTY_NOTICES.md)
 - [LICENSE](./LICENSE)
+
+## Official Website & Legal Documentation
+
+- **Official Website:** [https://www.crispvanelabs.com/](https://www.crispvanelabs.com/)
+- **Privacy Policy:** [https://www.crispvanelabs.com/sheafmark-privacy](https://www.crispvanelabs.com/sheafmark-privacy)
