@@ -194,18 +194,16 @@ public enum SearchOperatorHelpCatalog {
         var lines: [String] = [
             "# Search Operators & Commands Reference",
             "",
-            "Filter conversations, notes, keywords, Boolean logic, **tagged conversations**, and **untagged conversations** inside the **Vault Search** box (`Cmd+Shift+F`) or on any prompt line starting with `search:`. Queries are evaluated strictly in volatile memory and never logged to disk.",
+            "Filter conversations, notes, keywords, Boolean logic, **tagged conversations**, and **untagged conversations** inside the **Vault Search** box or on any prompt line starting with `search:`. Queries are evaluated strictly in volatile memory and never logged to disk.",
             "",
             "## Syntax & Precedence Rules",
             "- **No space after colon or minus:** Write `tag:koha`, `-has:tag`, and `-draft` (not `tag: koha` or `- draft`).",
             "- **Operator precedence:** `( )` first, then `-` / `NOT`, then `AND` (or space), then `OR` / `|`.",
             "- **CommonMark plain tags:** Write tags as single tokens without spaces, such as `#koha`, `#book-notes`, `#book_notes`, `#library/koha`, or `#圖書館`. ATX headers (`# Heading`), URL fragments (`https://example.org/page#top`), `C#`, and pure numbers (`#42`) are never misread as tags. Existing YAML `tags:` frontmatter lines are also indexed read-only.",
             "",
-            "## Keyboard Shortcuts",
-            "- **`Cmd+Shift+F`:** Focus the Vault Search box across your folder.",
-            "- **`Esc`:** Clear the active Vault Search query.",
-            "- **`Cmd+N`:** Start a new conversation.",
-            "- **`Cmd+O`:** Attach files or folders in place.",
+            "## Custom Shortcut Keys",
+            "- **Vanilla Default (None Assigned):** Sheafmark assigns no shortcut keys by default on first startup.",
+            "- **View & Customize:** Open **Help > Shortcut Keys** for the alphabetical list of all app elements, or open **Settings > Shortcut Keys** to assign or change shortcuts for **Focus Vault Search**, **Clear Vault Search**, **New Conversation**, **Attach Files or Add Folders**, and every other control.",
             ""
         ]
 

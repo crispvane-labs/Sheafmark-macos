@@ -125,6 +125,7 @@ public struct WorkspacePersistedPreferences: Sendable, Equatable, Codable {
     public var isConversationVisible: Bool
     public var isInspectorVisible: Bool
     public var appearanceMode: AppAppearanceMode
+    public var shortcutPreferences: AppShortcutPreferences
 
     private enum CodingKeys: String, CodingKey {
         case modelPreferences
@@ -136,6 +137,7 @@ public struct WorkspacePersistedPreferences: Sendable, Equatable, Codable {
         case isConversationVisible
         case isInspectorVisible
         case appearanceMode
+        case shortcutPreferences
     }
 
     public init(
@@ -155,7 +157,8 @@ public struct WorkspacePersistedPreferences: Sendable, Equatable, Codable {
         isNotesListVisible: Bool = true,
         isConversationVisible: Bool = true,
         isInspectorVisible: Bool = true,
-        appearanceMode: AppAppearanceMode = .system
+        appearanceMode: AppAppearanceMode = .system,
+        shortcutPreferences: AppShortcutPreferences = .vanillaDefault
     ) {
         self.modelPreferences = modelPreferences
         self.apiKeyMetadataRows = apiKeyMetadataRows
@@ -166,9 +169,10 @@ public struct WorkspacePersistedPreferences: Sendable, Equatable, Codable {
         self.isConversationVisible = isConversationVisible
         self.isInspectorVisible = isInspectorVisible
         self.appearanceMode = appearanceMode
+        self.shortcutPreferences = shortcutPreferences
     }
 
-    /// Backward-compatible decoder so existing `workspacePreferencesV1` payloads without `appearanceMode` migrate cleanly.
+    /// Backward-compatible decoder so existing `workspacePreferencesV1` payloads without `appearanceMode` or `shortcutPreferences` migrate cleanly.
     public init(from decoder: any Decoder) throws {
         let defaults = WorkspacePersistedPreferences()
         let container = try decoder.container(keyedBy: CodingKeys.self)
@@ -181,6 +185,7 @@ public struct WorkspacePersistedPreferences: Sendable, Equatable, Codable {
         self.isConversationVisible = try container.decodeIfPresent(Bool.self, forKey: .isConversationVisible) ?? defaults.isConversationVisible
         self.isInspectorVisible = try container.decodeIfPresent(Bool.self, forKey: .isInspectorVisible) ?? defaults.isInspectorVisible
         self.appearanceMode = try container.decodeIfPresent(AppAppearanceMode.self, forKey: .appearanceMode) ?? .system
+        self.shortcutPreferences = try container.decodeIfPresent(AppShortcutPreferences.self, forKey: .shortcutPreferences) ?? .vanillaDefault
     }
 
     public var paneVisibilityState: WorkspacePaneVisibilityState {

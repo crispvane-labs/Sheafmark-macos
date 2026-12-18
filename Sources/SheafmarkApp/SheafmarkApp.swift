@@ -6,6 +6,7 @@ import SheafmarkCore
 enum ActiveDocumentationSheet: String, Identifiable {
     case howToUse
     case searchReference
+    case shortcutKeys
     case privacyPolicy
     case thirdPartyNotices
     case reportConcern
@@ -18,6 +19,8 @@ enum ActiveDocumentationSheet: String, Identifiable {
             return "Help > How to Use Sheafmark"
         case .searchReference:
             return "Help > Search Operators & Commands Reference"
+        case .shortcutKeys:
+            return "Help > Shortcut Keys"
         case .privacyPolicy:
             return "Help > Privacy Policy"
         case .thirdPartyNotices:
@@ -79,18 +82,19 @@ struct SheafmarkApp: App {
                 Button("New Conversation") {
                     workspaceState.startNewConversation()
                 }
-                .keyboardShortcut("n", modifiers: [.command])
+                .optionalKeyboardShortcut(workspaceState.swiftUIKeyboardShortcut(for: .newConversation))
 
                 Button("Attach Files or Add Folders…") {
                     workspaceState.presentAttachmentPicker()
                 }
-                .keyboardShortcut("o", modifiers: [.command])
+                .optionalKeyboardShortcut(workspaceState.swiftUIKeyboardShortcut(for: .attachFilesOrFolders))
 
                 Divider()
 
                 Button("Delete Note…") {
                     workspaceState.prepareDeleteSelectedNote()
                 }
+                .optionalKeyboardShortcut(workspaceState.swiftUIKeyboardShortcut(for: .deleteNote))
                 .disabled(workspaceState.selectedNoteRecord == nil)
             }
 
@@ -103,7 +107,7 @@ struct SheafmarkApp: App {
                 Button("Open Sheafmark Settings…") {
                     workspaceState.showingSettingsSheet = true
                 }
-                .keyboardShortcut(",", modifiers: [.command])
+                .optionalKeyboardShortcut(workspaceState.swiftUIKeyboardShortcut(for: .openSettings))
             }
 
             CommandGroup(after: .sidebar) {
@@ -112,25 +116,25 @@ struct SheafmarkApp: App {
                 Button(workspaceState.paneVisibility.isNotesListVisible ? "Fold Notes & Search Pane" : "Expand Notes & Search Pane") {
                     workspaceState.toggleWorkspacePane(.notesList)
                 }
-                .keyboardShortcut("1", modifiers: [.command, .option])
+                .optionalKeyboardShortcut(workspaceState.swiftUIKeyboardShortcut(for: .toggleNotesAndSearchPane))
                 .disabled(workspaceState.paneVisibility.isNotesListVisible && !workspaceState.paneVisibility.canFold(.notesList))
 
                 Button(workspaceState.paneVisibility.isConversationVisible ? "Fold Conversation Pane" : "Expand Conversation Pane") {
                     workspaceState.toggleWorkspacePane(.conversation)
                 }
-                .keyboardShortcut("2", modifiers: [.command, .option])
+                .optionalKeyboardShortcut(workspaceState.swiftUIKeyboardShortcut(for: .toggleConversationPane))
                 .disabled(workspaceState.paneVisibility.isConversationVisible && !workspaceState.paneVisibility.canFold(.conversation))
 
                 Button(workspaceState.paneVisibility.isInspectorVisible ? "Fold Inspector Pane" : "Expand Inspector Pane") {
                     workspaceState.toggleWorkspacePane(.inspector)
                 }
-                .keyboardShortcut("3", modifiers: [.command, .option])
+                .optionalKeyboardShortcut(workspaceState.swiftUIKeyboardShortcut(for: .toggleInspectorPane))
                 .disabled(workspaceState.paneVisibility.isInspectorVisible && !workspaceState.paneVisibility.canFold(.inspector))
 
                 Button("Expand All Workspace Panes") {
                     workspaceState.expandAllWorkspacePanes()
                 }
-                .keyboardShortcut("0", modifiers: [.command, .option])
+                .optionalKeyboardShortcut(workspaceState.swiftUIKeyboardShortcut(for: .expandAllWorkspacePanes))
                 .disabled(workspaceState.paneVisibility.visibleCount == 3)
             }
 
@@ -139,16 +143,20 @@ struct SheafmarkApp: App {
                 Button("Focus Vault Search") {
                     workspaceState.requestFocusVaultSearch()
                 }
-                .keyboardShortcut("f", modifiers: [.command, .shift])
+                .optionalKeyboardShortcut(workspaceState.swiftUIKeyboardShortcut(for: .focusVaultSearch))
             }
 
             CommandGroup(replacing: .help) {
                 Button("How to Use Sheafmark") {
                     workspaceState.activeDocSheet = .howToUse
                 }
+                .optionalKeyboardShortcut(workspaceState.swiftUIKeyboardShortcut(for: .openHowToUseGuide))
+
                 Button("Search Operators & Commands Reference") {
                     workspaceState.activeDocSheet = .searchReference
                 }
+                .optionalKeyboardShortcut(workspaceState.swiftUIKeyboardShortcut(for: .openSearchOperatorsReference))
+
                 Menu("Insert Search Operator") {
                     ForEach(SearchOperatorHelpCatalog.operators) { op in
                         Button(op.menuTitle) {
@@ -156,16 +164,28 @@ struct SheafmarkApp: App {
                         }
                     }
                 }
+
+                Button("Shortcut Keys") {
+                    workspaceState.activeDocSheet = .shortcutKeys
+                }
+                .optionalKeyboardShortcut(workspaceState.swiftUIKeyboardShortcut(for: .openShortcutKeysGuide))
+
                 Divider()
+
                 Button("Privacy Policy") {
                     workspaceState.activeDocSheet = .privacyPolicy
                 }
+                .optionalKeyboardShortcut(workspaceState.swiftUIKeyboardShortcut(for: .openPrivacyPolicy))
+
                 Button("Third-Party & CC BY 4.0 Notices") {
                     workspaceState.activeDocSheet = .thirdPartyNotices
                 }
+                .optionalKeyboardShortcut(workspaceState.swiftUIKeyboardShortcut(for: .openThirdPartyNotices))
+
                 Button("Report a Concern") {
                     workspaceState.activeDocSheet = .reportConcern
                 }
+                .optionalKeyboardShortcut(workspaceState.swiftUIKeyboardShortcut(for: .openReportConcern))
             }
         }
     }
@@ -194,6 +214,7 @@ final class WorkspaceViewModel {
     private var appActivationObserver: NSObjectProtocol?
     private var appLaunchObserver: NSObjectProtocol?
     private var windowKeyObserver: NSObjectProtocol?
+    private var shortcutKeyEventMonitor: Any?
     private var activeSendTask: Task<Void, Never>?
     private var isScanningVault: Bool = false
     private var pendingAutoLearnRescan: Bool = false
@@ -211,11 +232,14 @@ final class WorkspaceViewModel {
     var selectedNoteRecord: IndexedNoteRecord?
     var activeNoteBodyPreview: String = ""
 
-    // Search, Composer, Pane Visibility, Appearance & Inspector Controls
+    // Search, Composer, Pane Visibility, Appearance, Shortcut Keys & Inspector Controls
     var paneVisibility = WorkspacePaneVisibilityState()
     var appearanceMode: AppAppearanceMode = .system
+    var shortcutPreferences: AppShortcutPreferences = .vanillaDefault
+    var isRecordingShortcut: Bool = false
     var vaultSearchQuery: String = ""
     var focusVaultSearchTrigger: Int = 0
+    var focusPromptComposerTrigger: Int = 0
     var promptDraft: String = ""
     var referenceURLInput: String = ""
     var activeReferenceURLs: [String] = []
@@ -282,6 +306,7 @@ final class WorkspaceViewModel {
         self.activeClassificationScheme = persisted.activeClassificationScheme
         self.paneVisibility = persisted.paneVisibilityState
         self.appearanceMode = persisted.appearanceMode
+        self.shortcutPreferences = persisted.shortcutPreferences
         self.apiKeyRegistry = APIKeyProfileRegistryActor(restoredMetadataRows: persisted.apiKeyMetadataRows)
 
         var resolvedVault = defaultVault
@@ -325,8 +350,156 @@ final class WorkspaceViewModel {
         applyNativeMacOSAppearance()
         startMonitoringVaultFolder()
         registerAppActivationObserver()
+        registerCustomShortcutKeyMonitor()
         loadScopedInstructionAndPrivacyFromVault()
         scanVaultOnLifecycleEvent(reason: "launch", autoLearnMemories: true)
+    }
+
+    func swiftUIKeyboardShortcut(for action: AppShortcutAction) -> KeyboardShortcut? {
+        shortcutPreferences.binding(for: action)?.swiftUIKeyboardShortcut
+    }
+
+    func shortcutSuffix(for action: AppShortcutAction) -> String {
+        guard let binding = shortcutPreferences.binding(for: action) else {
+            return ""
+        }
+        return " (\(binding.displayString))"
+    }
+
+    @discardableResult
+    func assignShortcut(
+        _ binding: KeyboardShortcutBinding?,
+        to action: AppShortcutAction,
+        reassignConflicts: Bool = false
+    ) -> ShortcutAssignmentOutcome {
+        let outcome = shortcutPreferences.assign(binding, to: action, reassignConflicts: reassignConflicts)
+        switch outcome {
+        case .assigned, .reassigned, .cleared:
+            persistPreferences()
+        case .conflict, .invalidKeyCombination:
+            break
+        }
+        return outcome
+    }
+
+    func clearAllShortcuts() {
+        shortcutPreferences.clearAll()
+        persistPreferences()
+        statusBanner = "Cleared all shortcut keys to unassigned vanilla defaults."
+    }
+
+    func requestFocusPromptComposer() {
+        paneVisibility.ensureVisible(.conversation)
+        focusPromptComposerTrigger += 1
+    }
+
+    private func registerCustomShortcutKeyMonitor() {
+        shortcutKeyEventMonitor = NSEvent.addLocalMonitorForEvents(matching: .keyDown) { [weak self] event in
+            guard let self else { return event }
+            guard !self.isRecordingShortcut,
+                  !self.shortcutPreferences.bindingsByActionID.isEmpty,
+                  let binding = KeyboardShortcutBinding.fromNSEvent(event),
+                  let action = self.shortcutPreferences.action(matching: binding),
+                  !action.isMenuBarCommandAction else {
+                return event
+            }
+            Task { @MainActor [weak self] in
+                self?.executeShortcutAction(action)
+            }
+            return nil
+        }
+    }
+
+    func executeShortcutAction(_ action: AppShortcutAction) {
+        switch action {
+        case .addReferenceURL:
+            if !referenceURLInput.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+                addReferenceURLRow()
+            }
+        case .attachFilesOrFolders:
+            presentAttachmentPicker()
+        case .clearVaultSearch:
+            vaultSearchQuery = ""
+        case .createNewProjectFolder:
+            createNewProjectFolder()
+        case .deleteNote:
+            if selectedNoteRecord != nil {
+                prepareDeleteSelectedNote()
+            }
+        case .expandAllWorkspacePanes:
+            expandAllWorkspacePanes()
+        case .exportAIMemoriesCSV:
+            exportOptionalCatalogCSV()
+        case .focusPromptComposer:
+            requestFocusPromptComposer()
+        case .focusVaultSearch:
+            requestFocusVaultSearch()
+        case .openHowToUseGuide:
+            activeDocSheet = .howToUse
+        case .selectInspectorScopeChat:
+            paneVisibility.ensureVisible(.inspector)
+            inspectorScope = .chat
+        case .selectInspectorScopePinned:
+            paneVisibility.ensureVisible(.inspector)
+            inspectorScope = .pinned
+        case .selectInspectorScopeProject:
+            paneVisibility.ensureVisible(.inspector)
+            inspectorScope = .project
+        case .newConversation:
+            startNewConversation()
+        case .openAIMemoriesFolder:
+            selectedFolderPath = "AI memories"
+        case .openCustomInstructionsFolder:
+            selectedFolderPath = "Custom Instructions"
+        case .openInboxFolder:
+            selectedFolderPath = "Inbox"
+        case .openSettings:
+            showingSettingsSheet = true
+        case .openPrivacyPolicy:
+            activeDocSheet = .privacyPolicy
+        case .refreshVaultIndex:
+            scanVaultOnLifecycleEvent(reason: "shortcut_refresh", autoLearnMemories: true)
+        case .openReportConcern:
+            activeDocSheet = .reportConcern
+        case .revealVaultInFinder:
+            revealVaultInFinder()
+        case .reviewWhatWillBeSent:
+            if !isCloudPrivateFolder && !promptDraft.isEmpty && !isSendingTurn {
+                showingRedactionPreview = true
+            }
+        case .runDeepResearch:
+            runDeepResearchOnSelectedFolder()
+        case .saveScopedInstructions:
+            saveScopedInstructionToVault()
+        case .openSearchOperatorsReference:
+            activeDocSheet = .searchReference
+        case .sendPrompt:
+            if !isSendingTurn && !promptDraft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+                submitPromptPreview()
+            }
+        case .openShortcutKeysGuide:
+            activeDocSheet = .shortcutKeys
+        case .stopActiveSend:
+            if isSendingTurn {
+                cancelActiveSend()
+            }
+        case .switchVaultFolder:
+            switchVaultFolder()
+        case .openThirdPartyNotices:
+            activeDocSheet = .thirdPartyNotices
+        case .toggleCloudPrivateFolder:
+            setCloudPrivateFolder(!isCloudPrivateFolder)
+        case .toggleConversationPane:
+            toggleWorkspacePane(.conversation)
+        case .toggleDarkMode:
+            setDarkModeEnabled(!isDarkModeActive)
+        case .toggleInspectorPane:
+            toggleWorkspacePane(.inspector)
+        case .toggleMatchSystemAppearance:
+            setMatchSystemAppearance(appearanceMode != .system)
+        case .toggleNotesAndSearchPane:
+            toggleWorkspacePane(.notesList)
+        }
     }
 
     var preferredSwiftUIColorScheme: ColorScheme? {
@@ -403,7 +576,8 @@ final class WorkspaceViewModel {
             isNotesListVisible: paneVisibility.isNotesListVisible,
             isConversationVisible: paneVisibility.isConversationVisible,
             isInspectorVisible: paneVisibility.isInspectorVisible,
-            appearanceMode: appearanceMode
+            appearanceMode: appearanceMode,
+            shortcutPreferences: shortcutPreferences
         )
         settingsStore.savePreferences(snapshot)
     }
@@ -1567,7 +1741,7 @@ struct MonochromeDivider: View {
     }
 }
 
-private extension View {
+extension View {
     func monochromeFieldOutline(_ theme: SheafmarkMonochromeTheme) -> some View {
         self
             .textFieldStyle(.plain)
@@ -1596,6 +1770,7 @@ private extension View {
 struct SheafmarkMainWindowView: View {
     @Bindable var viewModel: WorkspaceViewModel
     @FocusState private var isVaultSearchFocused: Bool
+    @FocusState private var isPromptComposerFocused: Bool
     @Environment(\.colorScheme) private var colorScheme
 
     private var theme: SheafmarkMonochromeTheme {
@@ -1811,7 +1986,7 @@ struct SheafmarkMainWindowView: View {
                             .foregroundStyle(theme.secondaryForeground)
                             .listRowBackground(theme.surface)
                     } else {
-                        Text("No notes yet — press ⌘N to start a conversation.")
+                        Text("No notes yet — click New Conversation\(viewModel.shortcutSuffix(for: .newConversation)) to start.")
                             .foregroundStyle(theme.secondaryForeground)
                             .listRowBackground(theme.surface)
                     }
@@ -1923,7 +2098,11 @@ struct SheafmarkMainWindowView: View {
                 .accessibilityLabel("Attach Files or Add Folders")
 
                 TextField("Type a message (use 'search:' on a new line for search operators)…", text: $viewModel.promptDraft)
+                    .focused($isPromptComposerFocused)
                     .monochromeFieldOutline(theme)
+                    .onChange(of: viewModel.focusPromptComposerTrigger) { _, _ in
+                        isPromptComposerFocused = true
+                    }
                     .onSubmit {
                         viewModel.submitPromptPreview()
                     }
@@ -2145,7 +2324,7 @@ struct SheafmarkMainWindowView: View {
             }
             .toggleStyle(MonochromeToggleButtonStyle())
             .disabled(viewModel.paneVisibility.isNotesListVisible && !viewModel.paneVisibility.canFold(.notesList))
-            .help(viewModel.paneVisibility.isNotesListVisible ? "Fold Notes & Search Pane (⌥⌘1)" : "Expand Notes & Search Pane (⌥⌘1)")
+            .help((viewModel.paneVisibility.isNotesListVisible ? "Fold Notes & Search Pane" : "Expand Notes & Search Pane") + viewModel.shortcutSuffix(for: .toggleNotesAndSearchPane))
             .accessibilityLabel(viewModel.paneVisibility.isNotesListVisible ? "Fold Notes & Search Pane" : "Expand Notes & Search Pane")
 
             Toggle(isOn: Binding(
@@ -2156,7 +2335,7 @@ struct SheafmarkMainWindowView: View {
             }
             .toggleStyle(MonochromeToggleButtonStyle())
             .disabled(viewModel.paneVisibility.isConversationVisible && !viewModel.paneVisibility.canFold(.conversation))
-            .help(viewModel.paneVisibility.isConversationVisible ? "Fold Conversation Pane (⌥⌘2)" : "Expand Conversation Pane (⌥⌘2)")
+            .help((viewModel.paneVisibility.isConversationVisible ? "Fold Conversation Pane" : "Expand Conversation Pane") + viewModel.shortcutSuffix(for: .toggleConversationPane))
             .accessibilityLabel(viewModel.paneVisibility.isConversationVisible ? "Fold Conversation Pane" : "Expand Conversation Pane")
 
             Toggle(isOn: Binding(
@@ -2167,7 +2346,7 @@ struct SheafmarkMainWindowView: View {
             }
             .toggleStyle(MonochromeToggleButtonStyle())
             .disabled(viewModel.paneVisibility.isInspectorVisible && !viewModel.paneVisibility.canFold(.inspector))
-            .help(viewModel.paneVisibility.isInspectorVisible ? "Fold Inspector Pane (⌥⌘3)" : "Expand Inspector Pane (⌥⌘3)")
+            .help((viewModel.paneVisibility.isInspectorVisible ? "Fold Inspector Pane" : "Expand Inspector Pane") + viewModel.shortcutSuffix(for: .toggleInspectorPane))
             .accessibilityLabel(viewModel.paneVisibility.isInspectorVisible ? "Fold Inspector Pane" : "Expand Inspector Pane")
         }
         .labelStyle(.iconOnly)
@@ -2191,7 +2370,7 @@ struct SheafmarkMainWindowView: View {
             MonochromeDivider()
             ScrollView {
                 FormattedMarkdownDocumentView(
-                    markdown: Self.loadBundledSheetMarkdown(for: sheet),
+                    markdown: Self.loadBundledSheetMarkdown(for: sheet, shortcutPreferences: viewModel.shortcutPreferences),
                     suppressLeadingTitleMatching: sheet.windowTitle
                 )
                 .padding(10)
@@ -2413,13 +2592,18 @@ struct SheafmarkMainWindowView: View {
         .preferredColorScheme(viewModel.preferredSwiftUIColorScheme)
     }
 
-    private static func loadBundledSheetMarkdown(for sheet: ActiveDocumentationSheet) -> String {
+    private static func loadBundledSheetMarkdown(
+        for sheet: ActiveDocumentationSheet,
+        shortcutPreferences: AppShortcutPreferences
+    ) -> String {
         let resourceName: String
         switch sheet {
         case .howToUse:
             resourceName = "HelpHowToUse"
         case .searchReference:
             return SearchOperatorHelpCatalog.formattedReferenceMarkdown()
+        case .shortcutKeys:
+            return shortcutPreferences.alphabeticalGuideMarkdown()
         case .privacyPolicy:
             resourceName = "PrivacyPolicy"
         case .thirdPartyNotices:
@@ -2565,6 +2749,8 @@ struct SheafmarkSettingsSheetView: View {
                     .tabItem { Text("AI Models") }
                 apiKeysSettingsTab
                     .tabItem { Text("API Keys (+)") }
+                ShortcutKeysSettingsTabView(viewModel: viewModel, theme: theme)
+                    .tabItem { Text("Shortcut Keys") }
                 vaultPrivacySettingsTab
                     .tabItem { Text("Vault & Privacy") }
             }
