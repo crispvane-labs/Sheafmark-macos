@@ -113,6 +113,28 @@ public enum MenuBarTitleSorter {
     }
 }
 
+/// Standardized macOS `Help` menu specification aligned with Antigravity's Master Blueprint:
+/// native `Search Help` stays fixed at top, followed strictly alphabetically by the 6 Help sheets below
+/// (with `About Sheafmark` placed under the leading `Sheafmark` app menu and Search Operator Help items omitted).
+public enum StandardizedHelpMenuCatalog {
+    public static let macOSAlphabeticalItemTitles: [String] = [
+        "Features and Usage guide",
+        "Legal & Licenses",
+        "Privacy & Security",
+        "Report a Concern",
+        "Shortcut Keys",
+        "Third Party Notices & Consent"
+    ]
+
+    public static let prohibitedMacOSHelpItemTitles: Set<String> = [
+        "About",
+        "About Sheafmark",
+        "Insert Search Operator",
+        "Search Operator & Command Reference",
+        "Search Operators & Commands Reference"
+    ]
+}
+
 /// Persists non-secret workspace preferences in `UserDefaults` (`PrivacyInfo.xcprivacy` required-reason `CA92.1`).
 /// Raw API keys are NEVER stored here — they reside strictly in the local macOS Keychain (`This Device Only`).
 public struct WorkspacePersistedPreferences: Sendable, Equatable, Codable {

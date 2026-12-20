@@ -63,6 +63,36 @@ final class SheafmarkAppearanceSettingsTests: XCTestCase {
         XCTAssertFalse(MenuBarTitleSorter.isAppMenuSettingsItemTitle("Quit Sheafmark"))
     }
 
+    func testStandardizedMacOSHelpMenuIsAlphabeticalAndOmitsProhibitedItems() {
+        let items = StandardizedHelpMenuCatalog.macOSAlphabeticalItemTitles
+        XCTAssertEqual(items, [
+            "Features and Usage guide",
+            "Legal & Licenses",
+            "Privacy & Security",
+            "Report a Concern",
+            "Shortcut Keys",
+            "Third Party Notices & Consent"
+        ])
+
+        for idx in 1..<items.count {
+            XCTAssertEqual(
+                items[idx - 1].localizedCaseInsensitiveCompare(items[idx]),
+                .orderedAscending,
+                "Help menu item '\(items[idx - 1])' must precede '\(items[idx])'"
+            )
+        }
+
+        for prohibited in StandardizedHelpMenuCatalog.prohibitedMacOSHelpItemTitles {
+            XCTAssertFalse(items.contains(prohibited), "Prohibited macOS Help item found: \(prohibited)")
+        }
+
+        // Shortcut registry Help titles match the standardized Help menu 1:1.
+        let helpActionTitles = AppShortcutAction.alphabeticalActions
+            .filter { $0.appArea == "Help" }
+            .map(\.displayTitle)
+        XCTAssertEqual(helpActionTitles, items)
+    }
+
     func testWorkspaceSettingsStorePersistsAppearanceModeAndMigratesLegacyPayloads() throws {
         let suiteName = "au.com.sheafmark.tests.appearance.\(UUID().uuidString)"
         guard let defaults = UserDefaults(suiteName: suiteName) else {

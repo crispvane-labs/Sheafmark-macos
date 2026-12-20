@@ -100,6 +100,7 @@ public enum AppShortcutAction: String, Codable, CaseIterable, Hashable, Sendable
     case focusPromptComposer = "focus_prompt_composer"
     case focusVaultSearch = "focus_vault_search"
     case openHowToUseGuide = "open_how_to_use_guide"
+    case openLegalAndLicenses = "open_legal_and_licenses"
     case selectInspectorScopeChat = "select_inspector_scope_chat"
     case selectInspectorScopePinned = "select_inspector_scope_pinned"
     case selectInspectorScopeProject = "select_inspector_scope_project"
@@ -115,7 +116,6 @@ public enum AppShortcutAction: String, Codable, CaseIterable, Hashable, Sendable
     case reviewWhatWillBeSent = "review_what_will_be_sent"
     case runDeepResearch = "run_deep_research"
     case saveScopedInstructions = "save_scoped_instructions"
-    case openSearchOperatorsReference = "open_search_operators_reference"
     case sendPrompt = "send_prompt"
     case openShortcutKeysGuide = "open_shortcut_keys_guide"
     case stopActiveSend = "stop_active_send"
@@ -142,28 +142,28 @@ public enum AppShortcutAction: String, Codable, CaseIterable, Hashable, Sendable
         case .exportAIMemoriesCSV: return "Export AI Memories CSV"
         case .focusPromptComposer: return "Focus Prompt Composer"
         case .focusVaultSearch: return "Focus Vault Search"
-        case .openHowToUseGuide: return "How to Use Sheafmark"
+        case .openHowToUseGuide: return "Features and Usage guide"
         case .selectInspectorScopeChat: return "Inspector Scope: Chat"
         case .selectInspectorScopePinned: return "Inspector Scope: Pinned"
         case .selectInspectorScopeProject: return "Inspector Scope: Project"
+        case .openLegalAndLicenses: return "Legal & Licenses"
         case .newConversation: return "New Conversation"
         case .openAIMemoriesFolder: return "Open AI Memories Folder"
         case .openCustomInstructionsFolder: return "Open Custom Instructions Folder"
         case .openInboxFolder: return "Open Inbox Folder"
         case .openSettings: return "Open Sheafmark Settings"
-        case .openPrivacyPolicy: return "Privacy Policy"
+        case .openPrivacyPolicy: return "Privacy & Security"
         case .refreshVaultIndex: return "Refresh Vault Index"
         case .openReportConcern: return "Report a Concern"
         case .revealVaultInFinder: return "Reveal Vault Folder in Finder"
         case .reviewWhatWillBeSent: return "Review What Will Be Sent"
         case .runDeepResearch: return "Run Deep Research"
         case .saveScopedInstructions: return "Save Scoped Instructions"
-        case .openSearchOperatorsReference: return "Search Operators & Commands Reference"
         case .sendPrompt: return "Send Prompt"
-        case .openShortcutKeysGuide: return "Shortcut Keys Guide"
+        case .openShortcutKeysGuide: return "Shortcut Keys"
         case .stopActiveSend: return "Stop Active Send"
         case .switchVaultFolder: return "Switch Vault Folder"
-        case .openThirdPartyNotices: return "Third-Party & CC BY 4.0 Notices"
+        case .openThirdPartyNotices: return "Third Party Notices & Consent"
         case .toggleCloudPrivateFolder: return "Toggle Cloud-Private Folder"
         case .toggleConversationPane: return "Toggle Conversation Pane"
         case .toggleDarkMode: return "Toggle Dark Mode"
@@ -194,7 +194,7 @@ public enum AppShortcutAction: String, Codable, CaseIterable, Hashable, Sendable
             return "View / Toolbar"
         case .openSettings, .toggleDarkMode, .toggleMatchSystemAppearance:
             return "Settings"
-        case .openHowToUseGuide, .openSearchOperatorsReference, .openShortcutKeysGuide,
+        case .openHowToUseGuide, .openLegalAndLicenses, .openShortcutKeysGuide,
              .openPrivacyPolicy, .openThirdPartyNotices, .openReportConcern:
             return "Help"
         }
@@ -222,7 +222,9 @@ public enum AppShortcutAction: String, Codable, CaseIterable, Hashable, Sendable
         case .focusVaultSearch:
             return "Expands Notes & Search and focuses the Vault Search box."
         case .openHowToUseGuide:
-            return "Opens the formatted Help > How to Use Sheafmark guide."
+            return "Opens the formatted Help > Features and Usage guide (including Boolean search syntax)."
+        case .openLegalAndLicenses:
+            return "Opens Help > Legal & Licenses (MIT license, trademark notice, and consumer guarantees)."
         case .selectInspectorScopeChat:
             return "Switches the Inspector Instructions Scope to Chat."
         case .selectInspectorScopePinned:
@@ -240,7 +242,7 @@ public enum AppShortcutAction: String, Codable, CaseIterable, Hashable, Sendable
         case .openSettings:
             return "Opens the Sheafmark Settings window."
         case .openPrivacyPolicy:
-            return "Opens the in-app Help > Privacy Policy sheet."
+            return "Opens the in-app Help > Privacy & Security sheet."
         case .refreshVaultIndex:
             return "Re-scans the Vault folder and refreshes the local index and AI memories."
         case .openReportConcern:
@@ -253,8 +255,6 @@ public enum AppShortcutAction: String, Codable, CaseIterable, Hashable, Sendable
             return "Starts Deep Research synthesis for the active conversation or folder."
         case .saveScopedInstructions:
             return "Saves the active Pinned, Project, or Chat instructions to disk."
-        case .openSearchOperatorsReference:
-            return "Opens the formatted Help > Search Operators & Commands Reference sheet."
         case .sendPrompt:
             return "Submits the current prompt through EgressGate and the selected AI model."
         case .openShortcutKeysGuide:
@@ -264,7 +264,7 @@ public enum AppShortcutAction: String, Codable, CaseIterable, Hashable, Sendable
         case .switchVaultFolder:
             return "Opens the folder picker to switch your local Vault directory."
         case .openThirdPartyNotices:
-            return "Opens Help > Third-Party & CC BY 4.0 Notices."
+            return "Opens Help > Third Party Notices & Consent (ANZSRC 2020 CC BY 4.0, LCC & 5.1.2(i) consent)."
         case .toggleCloudPrivateFolder:
             return "Toggles Cloud-Private local-only protection for the selected folder."
         case .toggleConversationPane:
@@ -287,7 +287,7 @@ public enum AppShortcutAction: String, Codable, CaseIterable, Hashable, Sendable
              .openSettings,
              .toggleNotesAndSearchPane, .toggleConversationPane, .toggleInspectorPane, .expandAllWorkspacePanes,
              .focusVaultSearch,
-             .openHowToUseGuide, .openSearchOperatorsReference, .openShortcutKeysGuide,
+             .openHowToUseGuide, .openLegalAndLicenses, .openShortcutKeysGuide,
              .openPrivacyPolicy, .openThirdPartyNotices, .openReportConcern:
             return true
         default:

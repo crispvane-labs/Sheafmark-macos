@@ -4,29 +4,29 @@ import UniformTypeIdentifiers
 import SheafmarkCore
 
 enum ActiveDocumentationSheet: String, Identifiable {
-    case howToUse
-    case searchReference
-    case shortcutKeys
-    case privacyPolicy
-    case thirdPartyNotices
+    case featuresAndUsageGuide
+    case legalAndLicenses
+    case privacyAndSecurity
     case reportConcern
+    case shortcutKeys
+    case thirdPartyNoticesAndConsent
 
     var id: String { rawValue }
 
     var windowTitle: String {
         switch self {
-        case .howToUse:
-            return "Help > How to Use Sheafmark"
-        case .searchReference:
-            return "Help > Search Operators & Commands Reference"
-        case .shortcutKeys:
-            return "Help > Shortcut Keys"
-        case .privacyPolicy:
-            return "Help > Privacy Policy"
-        case .thirdPartyNotices:
-            return "About & Third-Party Notices (CC BY 4.0 Attribution)"
+        case .featuresAndUsageGuide:
+            return "Help > Features and Usage guide"
+        case .legalAndLicenses:
+            return "Help > Legal & Licenses"
+        case .privacyAndSecurity:
+            return "Help > Privacy & Security"
         case .reportConcern:
             return "Help > Report a Concern"
+        case .shortcutKeys:
+            return "Help > Shortcut Keys"
+        case .thirdPartyNoticesAndConsent:
+            return "Help > Third Party Notices & Consent"
         }
     }
 }
@@ -179,48 +179,49 @@ struct SheafmarkApp: App {
                 }
             }
 
+            // Standardized macOS Help menu: native Search Help sits at top, followed strictly alphabetically
+            // below (About Sheafmark stays under the leading Sheafmark app menu; Search Operator Help items omitted).
             CommandGroup(replacing: .help) {
-                Button("How to Use Sheafmark") {
-                    workspaceState.activeDocSheet = .howToUse
+                Button("Features and Usage guide") {
+                    presentHelpSheet(.featuresAndUsageGuide)
                 }
                 .optionalKeyboardShortcut(workspaceState.swiftUIKeyboardShortcut(for: .openHowToUseGuide))
 
-                Button("Search Operators & Commands Reference") {
-                    workspaceState.activeDocSheet = .searchReference
+                Button("Legal & Licenses") {
+                    presentHelpSheet(.legalAndLicenses)
                 }
-                .optionalKeyboardShortcut(workspaceState.swiftUIKeyboardShortcut(for: .openSearchOperatorsReference))
+                .optionalKeyboardShortcut(workspaceState.swiftUIKeyboardShortcut(for: .openLegalAndLicenses))
 
-                Menu("Insert Search Operator") {
-                    ForEach(SearchOperatorHelpCatalog.operators) { op in
-                        Button(op.menuTitle) {
-                            workspaceState.insertSearchOperatorTemplate(op.insertTemplate)
-                        }
-                    }
-                }
-
-                Button("Shortcut Keys") {
-                    workspaceState.activeDocSheet = .shortcutKeys
-                }
-                .optionalKeyboardShortcut(workspaceState.swiftUIKeyboardShortcut(for: .openShortcutKeysGuide))
-
-                Divider()
-
-                Button("Privacy Policy") {
-                    workspaceState.activeDocSheet = .privacyPolicy
+                Button("Privacy & Security") {
+                    presentHelpSheet(.privacyAndSecurity)
                 }
                 .optionalKeyboardShortcut(workspaceState.swiftUIKeyboardShortcut(for: .openPrivacyPolicy))
 
-                Button("Third-Party & CC BY 4.0 Notices") {
-                    workspaceState.activeDocSheet = .thirdPartyNotices
-                }
-                .optionalKeyboardShortcut(workspaceState.swiftUIKeyboardShortcut(for: .openThirdPartyNotices))
-
                 Button("Report a Concern") {
-                    workspaceState.activeDocSheet = .reportConcern
+                    presentHelpSheet(.reportConcern)
                 }
                 .optionalKeyboardShortcut(workspaceState.swiftUIKeyboardShortcut(for: .openReportConcern))
+
+                Button("Shortcut Keys") {
+                    presentHelpSheet(.shortcutKeys)
+                }
+                .optionalKeyboardShortcut(workspaceState.swiftUIKeyboardShortcut(for: .openShortcutKeysGuide))
+
+                Button("Third Party Notices & Consent") {
+                    presentHelpSheet(.thirdPartyNoticesAndConsent)
+                }
+                .optionalKeyboardShortcut(workspaceState.swiftUIKeyboardShortcut(for: .openThirdPartyNotices))
             }
         }
+    }
+
+    /// Presents ONLY the requested Help sheet inside the active single window — never spawning a duplicate main window.
+    private func presentHelpSheet(_ sheet: ActiveDocumentationSheet) {
+        let hasVisibleMain = NSApp?.windows.contains(where: { $0.canBecomeMain && $0.isVisible }) ?? false
+        if !hasVisibleMain {
+            openWindow(id: "main")
+        }
+        workspaceState.activeDocSheet = sheet
     }
 }
 
@@ -468,7 +469,9 @@ final class WorkspaceViewModel {
         case .focusVaultSearch:
             requestFocusVaultSearch()
         case .openHowToUseGuide:
-            activeDocSheet = .howToUse
+            activeDocSheet = .featuresAndUsageGuide
+        case .openLegalAndLicenses:
+            activeDocSheet = .legalAndLicenses
         case .selectInspectorScopeChat:
             paneVisibility.ensureVisible(.inspector)
             inspectorScope = .chat
@@ -489,7 +492,7 @@ final class WorkspaceViewModel {
         case .openSettings:
             showingSettingsSheet = true
         case .openPrivacyPolicy:
-            activeDocSheet = .privacyPolicy
+            activeDocSheet = .privacyAndSecurity
         case .refreshVaultIndex:
             scanVaultOnLifecycleEvent(reason: "shortcut_refresh", autoLearnMemories: true)
         case .openReportConcern:
@@ -504,8 +507,6 @@ final class WorkspaceViewModel {
             runDeepResearchOnSelectedFolder()
         case .saveScopedInstructions:
             saveScopedInstructionToVault()
-        case .openSearchOperatorsReference:
-            activeDocSheet = .searchReference
         case .sendPrompt:
             if !isSendingTurn && !promptDraft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
                 submitPromptPreview()
@@ -519,7 +520,7 @@ final class WorkspaceViewModel {
         case .switchVaultFolder:
             switchVaultFolder()
         case .openThirdPartyNotices:
-            activeDocSheet = .thirdPartyNotices
+            activeDocSheet = .thirdPartyNoticesAndConsent
         case .toggleCloudPrivateFolder:
             setCloudPrivateFolder(!isCloudPrivateFolder)
         case .toggleConversationPane:
@@ -2629,27 +2630,43 @@ struct SheafmarkMainWindowView: View {
         for sheet: ActiveDocumentationSheet,
         shortcutPreferences: AppShortcutPreferences
     ) -> String {
-        let resourceName: String
         switch sheet {
-        case .howToUse:
-            resourceName = "HelpHowToUse"
-        case .searchReference:
-            return SearchOperatorHelpCatalog.formattedReferenceMarkdown()
-        case .shortcutKeys:
-            return shortcutPreferences.alphabeticalGuideMarkdown()
-        case .privacyPolicy:
-            resourceName = "PrivacyPolicy"
-        case .thirdPartyNotices:
-            resourceName = "ThirdPartyNotices"
+        case .featuresAndUsageGuide:
+            return loadResourceMarkdown(named: "HelpHowToUse")
+        case .legalAndLicenses:
+            return loadResourceMarkdown(named: "LegalAndLicenses")
+        case .privacyAndSecurity:
+            return loadResourceMarkdown(named: "PrivacyPolicy") + "\n\n---\n\n" + Self.securityPolicySummaryMarkdown
         case .reportConcern:
             return Self.reportConcernMarkdown
+        case .shortcutKeys:
+            return shortcutPreferences.alphabeticalGuideMarkdown()
+        case .thirdPartyNoticesAndConsent:
+            return loadResourceMarkdown(named: "ThirdPartyNotices") + "\n\n---\n\n" + Self.externalHostConsentSummaryMarkdown
         }
+    }
+
+    private static func loadResourceMarkdown(named resourceName: String) -> String {
         guard let url = Bundle.module.url(forResource: resourceName, withExtension: "md"),
               let text = try? String(contentsOf: url, encoding: .utf8) else {
             return "Document unavailable."
         }
         return text
     }
+
+    static let securityPolicySummaryMarkdown = """
+    # Security Policy & Coordinated Disclosure
+
+    - **App Sandbox & Least Privilege:** Sheafmark runs inside the macOS App Sandbox with zero microphone, camera, contacts, calendar, or location permissions and zero bundled external credentials.
+    - **Private Vulnerability Reporting (EU CRA Art. 14):** Do not post security exploits publicly. Report vulnerabilities privately via GitHub Private Vulnerability Reporting (`Security > Advisories > Report a vulnerability`) per `SECURITY.md` (`24`-hour critical acknowledgement / `72`-hour standard acknowledgement).
+    """
+
+    static let externalHostConsentSummaryMarkdown = """
+    # Third-Party AI Data Consent (Apple Guideline 5.1.2(i))
+
+    - **Explicit Per-Host Opt-In:** Nothing leaves your Mac unless you choose an external AI endpoint and explicitly grant per-host consent after reviewing the payload categories and free-tier training notice.
+    - **Revoke Anytime & Local-Only Override:** Withdraw consent for any external host at any time in **Settings > Vault & Privacy**, or enable **Cloud-Private Folder** in the Inspector to permanently block outbound transmission for that folder and its subfolders.
+    """
 
     static let reportConcernMarkdown = """
     # Report a Concern

@@ -33,6 +33,7 @@ let package = Package(
             resources: [
                 .process("Resources/PrivacyInfo.xcprivacy"),
                 .process("Resources/HelpHowToUse.md"),
+                .process("Resources/LegalAndLicenses.md"),
                 .process("Resources/PrivacyPolicy.md"),
                 .process("Resources/ThirdPartyNotices.md")
             ]

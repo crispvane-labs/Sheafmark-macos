@@ -78,6 +78,7 @@ echo "==> [5/7] Bundled offline Help Markdown resources & AppIcon check..."
 for asset in \
     "$APP_BUNDLE/Contents/Resources/AppIcon.icns" \
     "$RES_BUNDLE/HelpHowToUse.md" \
+    "$RES_BUNDLE/LegalAndLicenses.md" \
     "$RES_BUNDLE/PrivacyPolicy.md" \
     "$RES_BUNDLE/ThirdPartyNotices.md"; do
     if [[ ! -s "$asset" ]]; then
