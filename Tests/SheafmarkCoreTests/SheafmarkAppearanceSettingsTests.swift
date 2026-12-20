@@ -44,6 +44,17 @@ final class SheafmarkAppearanceSettingsTests: XCTestCase {
         XCTAssertEqual(AppAppearanceMode.system.resolvedMonochromePalette(systemIsDark: false), .light)
     }
 
+    func testAppearanceModeMenuLabelsAndActiveTickPrefix() {
+        XCTAssertEqual(AppAppearanceMode.system.menuLabel, "Auto mode")
+        XCTAssertEqual(AppAppearanceMode.light.menuLabel, "Light mode")
+        XCTAssertEqual(AppAppearanceMode.dark.menuLabel, "Dark mode")
+
+        XCTAssertEqual(AppAppearanceMode.system.menuLabel(isActive: false), "Auto mode")
+        XCTAssertEqual(AppAppearanceMode.system.menuLabel(isActive: true), "✓ Auto mode")
+        XCTAssertEqual(AppAppearanceMode.light.menuLabel(isActive: true), "✓ Light mode")
+        XCTAssertEqual(AppAppearanceMode.dark.menuLabel(isActive: true), "✓ Dark mode")
+    }
+
     func testMenuBarTitleSorterAlphabetizesHelpRowAndDetectsAppMenuSettingsItems() {
         let unsorted = ["Sheafmark", "File", "Edit", "View", "Settings", "Window", "Help"]
         let sorted = MenuBarTitleSorter.sortMenuBarPreservingAppMenu(unsorted)

@@ -133,6 +133,24 @@ struct SheafmarkApp: App {
                     workspaceState.showingSettingsSheet = true
                 }
                 .optionalKeyboardShortcut(workspaceState.swiftUIKeyboardShortcut(for: .openSettings))
+
+                Divider()
+
+                Menu("Switch Light/Dark modes") {
+                    Button(AppAppearanceMode.system.menuLabel(isActive: workspaceState.appearanceMode == .system)) {
+                        workspaceState.setAppearanceMode(.system)
+                    }
+                    .optionalKeyboardShortcut(workspaceState.swiftUIKeyboardShortcut(for: .toggleMatchSystemAppearance))
+
+                    Button(AppAppearanceMode.light.menuLabel(isActive: workspaceState.appearanceMode == .light)) {
+                        workspaceState.setAppearanceMode(.light)
+                    }
+
+                    Button(AppAppearanceMode.dark.menuLabel(isActive: workspaceState.appearanceMode == .dark)) {
+                        workspaceState.setAppearanceMode(.dark)
+                    }
+                    .optionalKeyboardShortcut(workspaceState.swiftUIKeyboardShortcut(for: .toggleDarkMode))
+                }
             }
 
             CommandGroup(after: .sidebar) {
@@ -556,27 +574,30 @@ final class WorkspaceViewModel {
         appearanceMode.effectiveIsDarkMode(systemIsDark: systemIsCurrentlyDark)
     }
 
-    func setDarkModeEnabled(_ enabled: Bool) {
-        appearanceMode = AppAppearanceMode.fromDarkModeToggle(enabled)
+    func setAppearanceMode(_ mode: AppAppearanceMode) {
+        appearanceMode = mode
         applyNativeMacOSAppearance()
         persistPreferences()
-        statusBanner = enabled
-            ? "Appearance switched to macOS Dark Mode."
-            : "Appearance switched to macOS Light Mode."
+        switch mode {
+        case .system:
+            statusBanner = "Appearance set to Auto mode (matching macOS System Appearance)."
+        case .light:
+            statusBanner = "Appearance switched to macOS Light mode."
+        case .dark:
+            statusBanner = "Appearance switched to macOS Dark mode."
+        }
+    }
+
+    func setDarkModeEnabled(_ enabled: Bool) {
+        setAppearanceMode(AppAppearanceMode.fromDarkModeToggle(enabled))
     }
 
     func setMatchSystemAppearance(_ matchSystem: Bool) {
         if matchSystem {
-            appearanceMode = .system
-            statusBanner = "Appearance set to match macOS System Settings."
+            setAppearanceMode(.system)
         } else {
-            appearanceMode = AppAppearanceMode.fromDarkModeToggle(systemIsCurrentlyDark)
-            statusBanner = appearanceMode == .dark
-                ? "Appearance locked to macOS Dark Mode."
-                : "Appearance locked to macOS Light Mode."
+            setAppearanceMode(AppAppearanceMode.fromDarkModeToggle(systemIsCurrentlyDark))
         }
-        applyNativeMacOSAppearance()
-        persistPreferences()
     }
 
     func applyNativeMacOSAppearance(resolvedSystemIsDark: Bool? = nil) {
@@ -2816,9 +2837,21 @@ struct SheafmarkSettingsSheetView: View {
         ScrollView {
             VStack(alignment: .leading, spacing: 14) {
                 VStack(alignment: .leading, spacing: 10) {
-                    Text("Light Mode / Dark Mode")
+                    Text("Switch Light/Dark modes")
                         .font(.subheadline.weight(.semibold))
                         .foregroundStyle(theme.foreground)
+
+                    HStack(spacing: 8) {
+                        ForEach(AppAppearanceMode.allCases) { mode in
+                            let isSelected = (viewModel.appearanceMode == mode)
+                            Button(mode.menuLabel(isActive: isSelected)) {
+                                viewModel.setAppearanceMode(mode)
+                            }
+                            .buttonStyle(MonochromeOutlinedButtonStyle(lineWidth: isSelected ? 1.5 : 1.0, prominentWeight: isSelected))
+                            .frame(minHeight: 28)
+                            .accessibilityLabel("Select \(mode.menuLabel)")
+                        }
+                    }
 
                     Toggle("Dark Mode", isOn: Binding(
                         get: { effectiveIsDarkMode },
@@ -2826,11 +2859,11 @@ struct SheafmarkSettingsSheetView: View {
                     ))
                     .accessibilityLabel("Toggle Dark Mode")
 
-                    Toggle("Match macOS System Appearance", isOn: Binding(
+                    Toggle("Auto mode (Match macOS System Appearance)", isOn: Binding(
                         get: { viewModel.appearanceMode == .system },
                         set: { viewModel.setMatchSystemAppearance($0) }
                     ))
-                    .accessibilityLabel("Match macOS System Appearance")
+                    .accessibilityLabel("Auto mode Match macOS System Appearance")
 
                     MonochromeDivider()
 

@@ -10,10 +10,25 @@ public enum AppAppearanceMode: String, Codable, Sendable, CaseIterable, Identifi
 
     public var displayTitle: String {
         switch self {
-        case .system: return "Match macOS System Appearance"
-        case .light: return "Light Mode (macOS Aqua)"
-        case .dark: return "Dark Mode (macOS Dark Aqua)"
+        case .system: return "Auto mode (Match macOS System Appearance)"
+        case .light: return "Light mode (macOS Aqua)"
+        case .dark: return "Dark mode (macOS Dark Aqua)"
         }
+    }
+
+    /// Standard menu title inside `Settings` -> `Switch Light/Dark modes`.
+    public var menuLabel: String {
+        switch self {
+        case .system: return "Auto mode"
+        case .light: return "Light mode"
+        case .dark: return "Dark mode"
+        }
+    }
+
+    /// Prepends `✓ ` when active/selected without ever duplicating the tick symbol.
+    public func menuLabel(isActive: Bool) -> String {
+        guard isActive else { return menuLabel }
+        return menuLabel.hasPrefix("✓") ? menuLabel : "✓ \(menuLabel)"
     }
 
     /// Native AppKit `NSAppearance.Name` raw string (`nil` lets macOS follow System Settings automatically).

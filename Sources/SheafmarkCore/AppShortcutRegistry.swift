@@ -274,7 +274,7 @@ public enum AppShortcutAction: String, Codable, CaseIterable, Hashable, Sendable
         case .toggleInspectorPane:
             return "Folds or expands the Inspector pane (keeps at least one pane open)."
         case .toggleMatchSystemAppearance:
-            return "Toggles matching macOS System Appearance on or off."
+            return "Toggles Auto mode (matching macOS System Appearance) on or off."
         case .toggleNotesAndSearchPane:
             return "Folds or expands the Notes & Search pane (keeps at least one pane open)."
         }
