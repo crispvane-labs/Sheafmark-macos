@@ -1,4 +1,4 @@
-# Sheafmark — Release-Candidate & Pre-Submission Sign-Off Checklist (`v0.5.0` Baseline)
+# Sheafmark — Release-Candidate & Pre-Submission Sign-Off Checklist (`v0.7.0` Baseline)
 
 Execute `python3 ./scripts/verify_rc_bundle.py` and `swift test --scratch-path /tmp/sheafmark-swiftpm-build` before signing off on any external repository push or App Store Connect upload.
 
@@ -8,7 +8,8 @@ Execute `python3 ./scripts/verify_rc_bundle.py` and `swift test --scratch-path /
 
 - [x] **Zero-PII Repository & History:** Neutral contributor identity (`Sheafmark Contributors <contributors@users.noreply.github.com>`), active `.githooks/pre-commit`, zero personal names/emails/OS paths/secrets across all files and commits (`0` errors, `0` warnings).
 - [x] **Strict Mac App Store `App Sandbox`:** `Sheafmark.entitlements` declares `app-sandbox`, `network.client`, `files.user-selected.read-write`, and `files.bookmarks.app-scope` only—zero microphone, camera, contacts, location, calendars, Apple Events, or temporary-exception entitlements, and zero `stdio` subprocess execution.
-- [x] **Signed Privacy Manifest (`PrivacyInfo.xcprivacy`):** `NSPrivacyTracking = false`, empty `NSPrivacyTrackingDomains` and `NSPrivacyCollectedDataTypes`, and required-reason codes `C617.1` (`FileTimestamp`) and `CA92.1` (`UserDefaults`).
+- [x] **Signed Privacy Manifest (`PrivacyInfo.xcprivacy`), Export Compliance & Policy Parity:** `NSPrivacyTracking = false`, empty `NSPrivacyTrackingDomains` and `NSPrivacyCollectedDataTypes`, required-reason codes `C617.1` (`FileTimestamp`) and `CA92.1` (`UserDefaults`), `ITSAppUsesNonExemptEncryption = false` in `Info.plist`, and byte-identical parity between `PRIVACY.md` and bundled `PrivacyPolicy.md`.
+- [x] **Single-Window "Invisible Window" Reopen Support:** Closing the main window via red `X` cleanly reopens via both Dock icon click (`applicationShouldHandleReopen(_:hasVisibleWindows:)`) and `Window > Show Sheafmark` without spawning duplicate windows.
 - [x] **`100%` API-Key-Free In-App User Guide:** `HelpHowToUse.md` contains zero API-key procurement, developer-console, or billing instructions (Apple App Review Guideline `3.1.1`).
 - [x] **Apple `TN3193` `4,096`-Token On-Device Safety:** `TN3193TokenBudget`, `ContextAssembler` (`<= 4,000`-token compact envelope), `CatalogClassifierActor` (`<= 2,500`-token head/tail sampler), and `DeepResearchActor` (`<= 2,200 + 600` stateless micro-batches) pass automated torture tests.
 - [x] **Unified `EgressGate` & Free-Model Hard-Stop:** `cloud_private: true` inheritance block, Guideline `5.1.2(i)` per-host consent, always-on PII/Luhn redaction + pre-send review preview, offline pre-send Crisis Card (`000` / Lifeline `13 11 14`), dated Model-ID cost guard & monthly `AUD` ceiling, and immediate stop on free-model `429`/`503` without ever calling a paid model.

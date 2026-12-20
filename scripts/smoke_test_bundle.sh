@@ -65,9 +65,14 @@ for forbidden in \
     fi
 done
 
-echo "==> [4/7] Info.plist & PrivacyInfo.xcprivacy lint check..."
+echo "==> [4/7] Info.plist (ITSAppUsesNonExemptEncryption) & PrivacyInfo.xcprivacy lint check..."
 /usr/bin/plutil -lint "$INFO_PLIST" >/dev/null
 /usr/bin/plutil -lint "$PRIVACY_MANIFEST" >/dev/null
+NON_EXEMPT_ENC="$(/usr/libexec/PlistBuddy -c "Print :ITSAppUsesNonExemptEncryption" "$INFO_PLIST" 2>/dev/null || true)"
+if [[ "$NON_EXEMPT_ENC" != "false" ]]; then
+    echo "ERROR: ITSAppUsesNonExemptEncryption must be set to false in $INFO_PLIST (got: '$NON_EXEMPT_ENC')" >&2
+    exit 1
+fi
 
 echo "==> [5/7] Bundled offline Help Markdown resources & AppIcon check..."
 for asset in \

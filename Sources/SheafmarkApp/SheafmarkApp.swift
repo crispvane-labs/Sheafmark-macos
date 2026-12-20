@@ -60,8 +60,30 @@ enum ProviderPickerOption: String, CaseIterable, Identifiable {
     var id: String { rawValue }
 }
 
+@MainActor
+final class SheafmarkAppDelegate: NSObject, NSApplicationDelegate {
+    var onReopenMainWindow: (() -> Void)?
+
+    /// Passes Apple's macOS "Invisible Window" Reopen Test: clicking the Dock icon after closing the red X
+    /// cleanly restores or reopens the single main workspace window without spawning duplicates.
+    func applicationShouldHandleReopen(_ sender: NSApplication, hasVisibleWindows flag: Bool) -> Bool {
+        if !flag {
+            if let existingWindow = sender.windows.first(where: { $0.canBecomeMain && !$0.isSheet }) {
+                existingWindow.deminiaturize(nil)
+                existingWindow.makeKeyAndOrderFront(nil)
+            } else {
+                onReopenMainWindow?()
+            }
+            sender.activate(ignoringOtherApps: true)
+        }
+        return true
+    }
+}
+
 @main
 struct SheafmarkApp: App {
+    @NSApplicationDelegateAdaptor(SheafmarkAppDelegate.self) private var appDelegate
+    @Environment(\.openWindow) private var openWindow
     @State private var workspaceState = WorkspaceViewModel()
 
     var body: some Scene {
@@ -72,6 +94,9 @@ struct SheafmarkApp: App {
                 .preferredColorScheme(workspaceState.preferredSwiftUIColorScheme)
                 .tint(.blue)
                 .onAppear {
+                    appDelegate.onReopenMainWindow = {
+                        openWindow(id: "main")
+                    }
                     workspaceState.applyNativeMacOSAppearance()
                     workspaceState.scheduleAlphabeticalMenuBarSync()
                 }
@@ -144,6 +169,14 @@ struct SheafmarkApp: App {
                     workspaceState.requestFocusVaultSearch()
                 }
                 .optionalKeyboardShortcut(workspaceState.swiftUIKeyboardShortcut(for: .focusVaultSearch))
+            }
+
+            CommandGroup(after: .windowList) {
+                Divider()
+                Button("Show Sheafmark") {
+                    openWindow(id: "main")
+                    NSApp?.activate(ignoringOtherApps: true)
+                }
             }
 
             CommandGroup(replacing: .help) {
