@@ -111,6 +111,16 @@ def check_privacy_manifest(repo_root: Path, errors: List[str]) -> None:
         errors.append("PrivacyInfo.xcprivacy: Missing UserDefaults reason CA92.1.")
 
 
+def check_export_compliance_flag(repo_root: Path, errors: List[str]) -> None:
+    packager = repo_root / "scripts/package_macos_app.sh"
+    if not packager.is_file():
+        errors.append("Missing scripts/package_macos_app.sh")
+        return
+    text = packager.read_text(encoding="utf-8")
+    if "ITSAppUsesNonExemptEncryption" not in text or "<false/>" not in text:
+        errors.append("scripts/package_macos_app.sh must emit ITSAppUsesNonExemptEncryption=false.")
+
+
 def check_privacy_policy_parity(repo_root: Path, errors: List[str]) -> None:
     root_privacy = repo_root / "PRIVACY.md"
     bundled_privacy = repo_root / "Sources/SheafmarkApp/Resources/PrivacyPolicy.md"
@@ -258,6 +268,7 @@ def main() -> int:
 
     check_governance_files(repo_root, errors)
     check_privacy_manifest(repo_root, errors)
+    check_export_compliance_flag(repo_root, errors)
     check_privacy_policy_parity(repo_root, errors)
     check_entitlements(repo_root, errors)
     check_key_free_help(repo_root, errors)

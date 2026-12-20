@@ -15,6 +15,7 @@ Execute `python3 ./scripts/verify_rc_bundle.py` and `swift test --scratch-path /
 - [x] **Unified `EgressGate` & Free-Model Hard-Stop:** `cloud_private: true` inheritance block, Guideline `5.1.2(i)` per-host consent, always-on PII/Luhn redaction + pre-send review preview, offline pre-send Crisis Card (`000` / Lifeline `13 11 14`), dated Model-ID cost guard & monthly `AUD` ceiling, and immediate stop on free-model `429`/`503` without ever calling a paid model.
 - [x] **EU Cyber Resilience Act (Article 14) & EU AI Act (Article 50):** `SECURITY.md` (`24h` early-warning / `72h` incident intake via GitHub Private Vulnerability Reporting), `sbom.cyclonedx.json` (`MIT` + `CC-BY-4.0`), in-app AI interaction notice, and `ai_generated` Markdown frontmatter.
 - [x] **Zero-Prompt Redacted Diagnostics:** `RedactedDiagnosticsLoggerActor` strips credentials, PII, and local paths and supports transient memory wiping.
+- [x] **3-Auditor Cross-AI Security & Concurrency Hardening (`69/69` Swift 6 XCTests):** Closed inherited `Cloud-Private` index sealing, fail-closed frontmatter parsing (CRLF/BOM/truthy variants), Deep Research checkpoint privacy/review guards, no-redirect provider HTTPS transport with destination-bound approvals, byte-level IPv4/IPv6 SSRF validation, `<untrusted_vault_context>` / `<untrusted_reference>` delimiter barriers, non-HTTPS Markdown link demotion, Data-Protection Keychain update-in-place storage, symlink vault containment, idempotent derived index export, OWASP CSV formula escaping, and folder-monitor queue re-entrancy safety.
 
 ---
 
@@ -59,5 +60,5 @@ xcrun notarytool store-credentials "sheafmark-notary" \
 # submit to Apple Notary Service, staple, verify with spctl, and refresh dist/SHA256SUMS.txt:
 SHEAFMARK_CODESIGN_IDENTITY="Developer ID Application: <Isolated Off-Repo Identity>" \
 SHEAFMARK_NOTARY_PROFILE="sheafmark-notary" \
-  ./scripts/notarize_release.sh 0.5.0
+  ./scripts/notarize_release.sh 0.7.0
 ```

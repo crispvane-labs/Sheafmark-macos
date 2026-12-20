@@ -267,7 +267,10 @@ final class WorkspaceViewModel {
     private var appLaunchObserver: NSObjectProtocol?
     private var windowKeyObserver: NSObjectProtocol?
     private var shortcutKeyEventMonitor: Any?
+    private var consentRestoreTask: Task<Void, Never>?
+    private var accessedAttachmentURLs: [URL] = []
     private var activeSendTask: Task<Void, Never>?
+    private var activeSendToken: UUID?
     private var isScanningVault: Bool = false
     private var pendingAutoLearnRescan: Bool = false
     private var isLoadingScopedState: Bool = false
@@ -392,7 +395,7 @@ final class WorkspaceViewModel {
         let restoredHosts = persisted.consentedHosts
         let gate = self.egressGate
         if !restoredHosts.isEmpty {
-            Task {
+            consentRestoreTask = Task {
                 for host in restoredHosts {
                     await gate.grantConsent(forHost: host)
                 }
@@ -449,6 +452,7 @@ final class WorkspaceViewModel {
         shortcutKeyEventMonitor = NSEvent.addLocalMonitorForEvents(matching: .keyDown) { [weak self] event in
             guard let self else { return event }
             guard !self.isRecordingShortcut,
+                  !event.isARepeat,
                   !self.shortcutPreferences.bindingsByActionID.isEmpty,
                   let binding = KeyboardShortcutBinding.fromNSEvent(event),
                   let action = self.shortcutPreferences.action(matching: binding),
@@ -1027,8 +1031,22 @@ final class WorkspaceViewModel {
         panel.prompt = "Select Vault Folder"
         guard panel.runModal() == .OK, let chosenURL = panel.url else { return }
 
+        // Drop every piece of state that belongs to the previous vault before the new one becomes active, so an
+        // in-flight send cannot keep writing through the old actor and the old vault's notes / sentence memories can
+        // never be recalled into prompts (or targeted by Send / Delete) from the new vault.
+        activeSendTask?.cancel()
+        activeSendTask = nil
+        activeSendToken = nil
+        isSendingTurn = false
+        selectedNoteRecord = nil
+        indexedNotes = []
+        latestCatalogRows = []
+        sentenceMemoryCount = 0
+        activeNoteBodyPreview = ""
+
+        let startedAccess = chosenURL.startAccessingSecurityScopedResource()
         activeSecurityScopedVaultURL?.stopAccessingSecurityScopedResource()
-        activeSecurityScopedVaultURL = nil
+        activeSecurityScopedVaultURL = startedAccess ? chosenURL : nil
         settingsStore.saveVaultFolderBookmark(for: chosenURL)
 
         vaultRootURL = chosenURL
@@ -1066,6 +1084,23 @@ final class WorkspaceViewModel {
         Task {
             do {
                 try await vault.writeCompleteNote(relativePath: relPath, note: note)
+                self.selectedNoteRecord = IndexedNoteRecord(
+                    noteID: note.frontmatter.id,
+                    relativePath: relPath,
+                    folderPath: folder,
+                    title: "New Conversation",
+                    updatedUTC: note.frontmatter.updatedUTC,
+                    fileSize: Int64(note.renderMarkdown().utf8.count),
+                    mtimeEpoch: Int64(Date().timeIntervalSince1970),
+                    bodySHA256: "",
+                    revision: note.frontmatter.revision,
+                    pinned: false,
+                    cloudPrivate: note.frontmatter.cloudPrivate,
+                    referenceCount: 0,
+                    tags: [],
+                    headers: ["New Conversation"],
+                    searchableBody: initialBody
+                )
                 self.promptDraft = ""
                 self.activeNoteBodyPreview = initialBody
                 self.statusBanner = "Started a new conversation and scanned local folder metadata."
@@ -1251,6 +1286,7 @@ final class WorkspaceViewModel {
     func cancelActiveSend() {
         activeSendTask?.cancel()
         activeSendTask = nil
+        activeSendToken = nil
         isSendingTurn = false
         statusBanner = "Stopped active request."
     }
@@ -1286,7 +1322,8 @@ final class WorkspaceViewModel {
         let prompt = promptDraft.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !prompt.isEmpty else { return }
 
-        if let denied = WorkspaceGuards.evaluateForgetPrompt(prompt, vaultDisplayPath: "~/Documents/SheafmarkVault") {
+        let vaultLabel = vaultRootURL.lastPathComponent.isEmpty ? "Vault" : vaultRootURL.lastPathComponent
+        if let denied = WorkspaceGuards.evaluateForgetPrompt(prompt, vaultDisplayPath: vaultLabel) {
             statusBanner = "\(denied.deniedHeader) \(denied.instructionsBody)"
             return
         }
@@ -1306,12 +1343,21 @@ final class WorkspaceViewModel {
         let relPath = selectedNoteRecord?.relativePath ?? "Inbox/active_conversation.md"
         let isLocalOnDevice = (modelID == ModelDropdownPreferences.defaultLocalModelID)
 
-        if !isLocalOnDevice && isCloudPrivateFolder {
+        // The conversation being appended to may live in a sealed folder (or carry `cloud_private: true`) even while the
+        // sidebar shows another folder or the "AI memories" pseudo-folder, so privacy is derived from the note as well.
+        let conversationIsCloudPrivate = WorkspaceGuards.conversationIsCloudPrivate(
+            selectedFolderIsCloudPrivate: isCloudPrivateFolder,
+            selectedNote: selectedNoteRecord,
+            indexedNotes: indexedNotes
+        )
+        if !isLocalOnDevice && conversationIsCloudPrivate {
             statusBanner = "Blocked: Cloud-Private folders remain strictly on this Mac and cannot send to external model '\(modelID)'."
             return
         }
 
         activeSendTask?.cancel()
+        let sendToken = UUID()
+        activeSendToken = sendToken
         isSendingTurn = true
 
         let vault = vaultActor
@@ -1320,7 +1366,7 @@ final class WorkspaceViewModel {
         let transport = providerTransport
         let registry = apiKeyRegistry
         let refURLs = activeReferenceURLs
-        let isCloudPrivate = isCloudPrivateFolder
+        let isCloudPrivate = conversationIsCloudPrivate
         let ceilingAUD = monthlyAUDCeiling
         let currentScope = inspectorScope
         let currentInstruction = scopedInstructionText
@@ -1340,9 +1386,14 @@ final class WorkspaceViewModel {
 
         activeSendTask = Task {
             defer {
-                self.isSendingTurn = false
-                self.activeSendTask = nil
+                if self.activeSendToken == sendToken {
+                    self.isSendingTurn = false
+                    self.activeSendTask = nil
+                    self.activeSendToken = nil
+                }
             }
+
+            await self.consentRestoreTask?.value
 
             // Retrieve top relevant local Vault memory passages for context assembly.
             var candidatePassages: [CandidateContextPassage] = []
@@ -1353,7 +1404,10 @@ final class WorkspaceViewModel {
                     includeCloudPrivate: isLocalOnDevice,
                     limit: isLocalOnDevice ? 3 : 6
                 ) {
-                    candidatePassages = hits.map { CandidateContextPassage(hit: $0, isCloudPrivate: false) }
+                    let privateNoteIDsForPassages = Set(self.indexedNotes.filter(\.cloudPrivate).map(\.noteID))
+                    candidatePassages = hits.map {
+                        CandidateContextPassage(hit: $0, isCloudPrivate: privateNoteIDsForPassages.contains($0.noteID))
+                    }
                 }
             }
 
@@ -1558,9 +1612,15 @@ final class WorkspaceViewModel {
         Task {
             var added: [String] = []
             for url in chosen {
+                let startedAccess = url.startAccessingSecurityScopedResource()
                 if let ref = try? await coordinator.referenceInPlace(url: url),
                    case .referencedInPlace(_, let name, let isDir) = ref {
+                    if startedAccess {
+                        self.accessedAttachmentURLs.append(url)
+                    }
                     added.append(isDir ? "[Folder] \(name) (In-Place)" : "[File] \(name) (In-Place)")
+                } else if startedAccess {
+                    url.stopAccessingSecurityScopedResource()
                 }
             }
             self.attachedItemDescriptions.append(contentsOf: added)
@@ -1615,14 +1675,20 @@ final class WorkspaceViewModel {
         let vault = vaultActor
         let index = vaultIndexActor
         Task {
-            _ = try? await vault.moveNoteToTrash(relativePath: selected.relativePath)
-            try? await index?.deleteNote(noteID: selected.noteID)
-            self.selectedNoteRecord = nil
-            self.activeNoteBodyPreview = ""
-            self.citingResearchReportsForPendingDelete = []
-            self.showingDeleteConfirmation = false
-            self.statusBanner = "Moved '\(selected.title)' to macOS Trash and purged local SQLite index rows."
-            self.scanVaultOnLifecycleEvent(reason: "delete_note")
+            do {
+                _ = try await vault.moveNoteToTrash(relativePath: selected.relativePath)
+                try? await index?.deleteNote(noteID: selected.noteID)
+                self.selectedNoteRecord = nil
+                self.activeNoteBodyPreview = ""
+                self.citingResearchReportsForPendingDelete = []
+                self.showingDeleteConfirmation = false
+                self.statusBanner = "Moved '\(selected.title)' to macOS Trash and purged local SQLite index rows."
+                self.scanVaultOnLifecycleEvent(reason: "delete_note")
+            } catch {
+                self.citingResearchReportsForPendingDelete = []
+                self.showingDeleteConfirmation = false
+                self.statusBanner = "Could not move '\(selected.title)' to macOS Trash; local file and search index were preserved."
+            }
         }
     }
 
@@ -2159,7 +2225,11 @@ struct SheafmarkMainWindowView: View {
                         isPromptComposerFocused = true
                     }
                     .onSubmit {
-                        viewModel.submitPromptPreview()
+                        // Same guard as the Send button and Send shortcut: Return must not cancel and re-send
+                        // (or double-bill) a turn that is already in flight.
+                        if !viewModel.isSendingTurn {
+                            viewModel.submitPromptPreview()
+                        }
                     }
                     .accessibilityLabel("Message Prompt Text Field")
 

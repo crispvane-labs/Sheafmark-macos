@@ -9,6 +9,7 @@ public final class VaultFolderMonitor: @unchecked Sendable {
     private let onChange: @Sendable () -> Void
 
     private let queue = DispatchQueue(label: "au.com.sheafmark.macos.vault-folder-monitor", qos: .utility)
+    private let queueContextKey = DispatchSpecificKey<UInt8>()
     private var sourcesByPath: [String: (fd: Int32, source: DispatchSourceFileSystemObject)] = [:]
     private var pendingDebounceWorkItem: DispatchWorkItem?
     private var isRunning = false
@@ -21,6 +22,7 @@ public final class VaultFolderMonitor: @unchecked Sendable {
         self.rootURL = rootURL.standardizedFileURL
         self.debounceInterval = max(0.05, debounceInterval)
         self.onChange = onChange
+        queue.setSpecific(key: queueContextKey, value: 1)
     }
 
     deinit {
@@ -28,7 +30,7 @@ public final class VaultFolderMonitor: @unchecked Sendable {
     }
 
     public func start() {
-        queue.sync {
+        performOnQueue {
             guard !isRunning else { return }
             isRunning = true
             try? FileManager.default.createDirectory(at: rootURL, withIntermediateDirectories: true)
@@ -37,7 +39,7 @@ public final class VaultFolderMonitor: @unchecked Sendable {
     }
 
     public func stop() {
-        queue.sync {
+        performOnQueue {
             isRunning = false
             pendingDebounceWorkItem?.cancel()
             pendingDebounceWorkItem = nil
@@ -45,6 +47,14 @@ public final class VaultFolderMonitor: @unchecked Sendable {
                 entry.source.cancel()
             }
             sourcesByPath.removeAll()
+        }
+    }
+
+    private func performOnQueue(_ operation: () -> Void) {
+        if DispatchQueue.getSpecific(key: queueContextKey) != nil {
+            operation()
+        } else {
+            queue.sync(execute: operation)
         }
     }
 

@@ -1,6 +1,6 @@
 # Privacy Policy — Sheafmark
 
-**Effective Date:** 2026-12-10  
+**Effective Date:** 2026-12-20  
 **Application:** Sheafmark (`au.com.sheafmark.macos`)  
 **Publisher:** Sheafmark Contributors
 
@@ -12,13 +12,13 @@ In Apple's App Privacy manifest (`PrivacyInfo.xcprivacy`), Sheafmark declares `N
 ## 2. Data Stored Locally on Your Mac
 - **Plain Markdown Vault:** Your canonical notes, AI memory files, project folders, research syntheses, and disposable Markdown overview (`AI memories/ai_memories_index.md`, plus optional RFC 4180 CSV export) remain plain text files inside the local folder you choose via macOS `NSOpenPanel` (such as `~/Documents/SheafmarkVault`, iCloud Drive, or a local cloud-synced folder). Protection at rest relies on macOS FileVault and your chosen storage provider; enabling macOS FileVault is recommended.
 - **App Sandbox Container Index:** A disposable local SQLite search index and crash-safe research checkpoints are stored inside Sheafmark's macOS App Sandbox container and can be deleted or rebuilt at any time.
-- **macOS Keychain:** Any third-party API keys you optionally enter are stored exclusively in your Mac's local Keychain (`kSecAttrAccessibleWhenUnlockedThisDeviceOnly`) and are never written to your Markdown vault or synced by Sheafmark.
+- **macOS Keychain:** Any third-party API keys you optionally enter are stored exclusively in your Mac's local Keychain (`kSecAttrAccessibleWhenUnlockedThisDeviceOnly`, non-synchronizable, preferring the macOS Data-Protection Keychain) and are never written to your Markdown vault or synced by Sheafmark.
 - **Transient Diagnostics:** Diagnostic events are scrubbed of credentials, personal identifiers, and local file paths, held in a bounded in-memory ring buffer, and can be wiped at any time in Settings.
 
 ## 3. User-Authorised Third-Party AI Requests, Consent & Redaction
-- **Explicit Per-Host Consent:** Nothing leaves your Mac unless you explicitly choose an external AI endpoint and grant per-host outbound permission in Sheafmark. You may withdraw permission for any host at any time in Settings, and you may mark any project folder `Cloud-Private` so its notes are permanently blocked from all external requests.
+- **Explicit Per-Host Consent & Inherited `Cloud-Private` Seals:** Nothing leaves your Mac unless you explicitly choose an external AI endpoint and grant per-host outbound permission in Sheafmark. You may withdraw permission for any host at any time in Settings, and you may mark any project folder `Cloud-Private` so its notes and nested subfolders are blocked from all external chat, AI memory, classification, and Deep Research requests.
 - **Best-Effort Pre-Send Redaction:** Before sending text to an external AI host, Sheafmark applies local pattern and named-entity redaction for common personal, medical, and financial identifiers, and displays a pre-send `Review Send` preview. Local redaction is best-effort: it cannot inspect image or scanned PDF contents and cannot guarantee complete de-identification.
-- **Direct HTTPS Transport:** When you authorise an external AI provider, your request travels directly from your Mac to that provider's endpoint over HTTPS with ephemeral zero-cookie sessions. Handling of those prompts is governed by your direct agreement and privacy terms with that chosen provider.
+- **Direct HTTPS Transport:** When you authorise an external AI provider, your request travels directly from your Mac to that provider's endpoint over HTTPS using ephemeral, zero-cookie, no-redirect sessions. Handling of those prompts is governed by your direct agreement and privacy terms with that chosen provider.
 
 ## 4. Deleting Notes & Scope of Local Deletion
 Using `File > Delete Note…` moves the selected local Markdown file to the macOS Trash, purges its local SQLite search index and derived catalogue rows, and flags any local Deep Research reports that cited the note. Local deletion cannot erase data previously transmitted to a third-party AI provider, cloud-drive version history, or Time Machine backups.

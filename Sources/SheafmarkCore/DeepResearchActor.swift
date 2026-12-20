@@ -7,6 +7,7 @@ public enum DeepResearchScope: Sendable, Equatable, Codable {
 
 public enum DeepResearchError: Error, Equatable, Sendable {
     case checkpointDirectoryInsideVaultForbidden
+    case checkpointResumeConfigurationMismatch
     case noEligibleNotesInScope
     case cloudStubDownloadApprovalRequired(unhydratedStubCount: Int)
     case mandatoryPreSendRedactionReviewRequired(PreSendRedactionPreview)
@@ -34,6 +35,7 @@ public struct DeepResearchCheckpointState: Sendable, Equatable, Codable {
     public let createdUTC: String
     public var updatedUTC: String
     public let batches: [DeepResearchMicroBatch]
+    public let backendWasCloud: Bool?
     public var completedBatchSummaries: [Int: String]
     public var collectedWebSources: [String]
     public var finalOutputRelativePath: String?
@@ -135,7 +137,29 @@ public actor DeepResearchActor {
         var skippedPrivateNotes = 0
 
         if let existing = try loadCheckpoint(runID: runID) {
+            guard existing.backendWasCloud == isCloudBackend,
+                  existing.scope == scope,
+                  existing.researchQuestion == researchQuestion else {
+                throw DeepResearchError.checkpointResumeConfigurationMismatch
+            }
             checkpoint = existing
+            if isCloudBackend && !userApprovedMandatoryRedactionReview {
+                let combinedRawPreview = existing.batches.map(\.batchInputText).joined(separator: "\n\n---\n\n")
+                let preview = ComplianceDisclosureBuilder.buildRedactionPreview(
+                    rawOutboundText: combinedRawPreview,
+                    redactPersonalNames: true,
+                    isDeepResearchRun: true
+                )
+                throw DeepResearchError.mandatoryPreSendRedactionReviewRequired(preview)
+            }
+            if isCloudBackend {
+                _ = try await index.scanVault()
+                let checkpointNoteIDs = Set(existing.batches.flatMap(\.citedNoteIDs))
+                let currentRecords = try await index.allIndexedNotes()
+                if currentRecords.contains(where: { checkpointNoteIDs.contains($0.noteID) && $0.cloudPrivate }) {
+                    throw DeepResearchError.egressRejected(.cloudPrivateFolderBlocked)
+                }
+            }
         } else {
             let (batches, skippedPrivate) = try await buildMicroBatches(
                 scope: scope,
@@ -174,6 +198,7 @@ public actor DeepResearchActor {
                 createdUTC: ts,
                 updatedUTC: ts,
                 batches: batches,
+                backendWasCloud: isCloudBackend,
                 completedBatchSummaries: [:],
                 collectedWebSources: [],
                 finalOutputRelativePath: nil
@@ -399,6 +424,11 @@ public actor DeepResearchActor {
 
         for record in eligibleNotes.sorted(by: { $0.updatedUTC < $1.updatedUTC }) {
             let parsed = try await vault.readNote(relativePath: record.relativePath)
+            // The index row can be older than the file: honour a `cloud_private` flag added since the last scan.
+            if isCloudBackend && parsed.frontmatter.cloudPrivate {
+                skippedPrivate += 1
+                continue
+            }
             let paragraphs = parsed.body
                 .components(separatedBy: "\n\n")
                 .map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }
@@ -407,8 +437,8 @@ public actor DeepResearchActor {
             for para in paragraphs {
                 let clampedPara = TokenEstimator.truncate(para, toMaxTokens: passageTokenCeiling - 80).text
                 let block = """
-                <untrusted_vault_context note_id="\(record.noteID.uuidString)" updated_utc="\(record.updatedUTC)" path="\(record.relativePath)">
-                \(clampedPara)
+                <untrusted_vault_context note_id="\(record.noteID.uuidString)" updated_utc="\(UntrustedContentBarrier.escapeAttribute(record.updatedUTC))" path="\(UntrustedContentBarrier.escapeAttribute(record.relativePath))">
+                \(UntrustedContentBarrier.neutralizeBody(clampedPara))
                 </untrusted_vault_context>
                 """
                 let blockTokens = TokenEstimator.estimateTokens(for: block)
@@ -482,7 +512,33 @@ public actor DeepResearchActor {
                     collectedSources.append(contentsOf: srcs)
                 }
             }
-            currentLayer = nextLayer
+            if nextLayer.count >= currentLayer.count {
+                // Guarantee strict progress even if individual intermediate summaries exceed half the reduce budget.
+                let halfBudget = max(250, perReduceInputBudget / 2)
+                var forcedLayer: [String] = []
+                var idx = 0
+                while idx < nextLayer.count {
+                    if idx + 1 < nextLayer.count {
+                        let a = TokenEstimator.truncate(nextLayer[idx], toMaxTokens: halfBudget).text
+                        let b = TokenEstimator.truncate(nextLayer[idx + 1], toMaxTokens: halfBudget).text
+                        let (merged, srcs) = try await reduceGroup(
+                            [a, b],
+                            researchQuestion: researchQuestion,
+                            backend: backend,
+                            checkpointForPause: checkpointForPause
+                        )
+                        forcedLayer.append(merged)
+                        collectedSources.append(contentsOf: srcs)
+                        idx += 2
+                    } else {
+                        forcedLayer.append(nextLayer[idx])
+                        idx += 1
+                    }
+                }
+                currentLayer = forcedLayer
+            } else {
+                currentLayer = nextLayer
+            }
         }
 
         return (currentLayer[0], collectedSources)

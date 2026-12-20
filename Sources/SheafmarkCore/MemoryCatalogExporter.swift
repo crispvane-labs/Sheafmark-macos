@@ -222,7 +222,7 @@ public enum MemoryCatalogExporter {
         for row in sorted {
             let fields: [String] = [
                 row.noteID.uuidString,
-                row.updatedUTC,
+                FilenameSanitizer.escapeCSVFormulaCell(row.updatedUTC),
                 row.classification.scheme.rawValue,
                 row.classification.code,
                 FilenameSanitizer.escapeCSVFormulaCell(row.classification.groupHeading),
@@ -233,7 +233,7 @@ public enum MemoryCatalogExporter {
                 FilenameSanitizer.escapeCSVFormulaCell(row.relativePath),
                 String(row.referenceCount),
                 row.bodySHA256,
-                row.revision
+                FilenameSanitizer.escapeCSVFormulaCell(row.revision)
             ]
             lines.append(fields.map(rfc4180Quote).joined(separator: ","))
         }
@@ -251,7 +251,7 @@ public enum MemoryCatalogExporter {
                 let fields: [String] = [
                     unit.id,
                     unit.noteID.uuidString,
-                    unit.updatedUTC,
+                    FilenameSanitizer.escapeCSVFormulaCell(unit.updatedUTC),
                     unit.classification.scheme.rawValue,
                     unit.classification.code,
                     FilenameSanitizer.escapeCSVFormulaCell(unit.classification.groupHeading),
@@ -355,6 +355,21 @@ public enum MemoryCatalogExporter {
         let tempURL = folderURL.appendingPathComponent(".tmp-\(UUID().uuidString).md", isDirectory: false)
 
         let payload = renderMarkdownIndex(rows: rows, scheme: scheme)
+
+        // Idempotent export: rewriting an unchanged overview bumps its mtime, which wakes the vault folder watcher,
+        // which rescans and exports again — an endless write loop (worst on an empty vault).
+        // The vault scan may have prepended frontmatter to the file, so compare bodies, not raw bytes.
+        if let existingData = try? Data(contentsOf: targetURL),
+           let existingText = String(data: existingData, encoding: .utf8) {
+            let existingBody = ParsedVaultNote.hasLeadingFrontmatterFence(existingText)
+                ? ParsedVaultNote.parse(existingText).body
+                : existingText
+            let trim: (String) -> String = { $0.trimmingCharacters(in: .whitespacesAndNewlines) }
+            if trim(existingBody) == trim(payload) {
+                return targetURL
+            }
+        }
+
         try Data(payload.utf8).write(to: tempURL, options: .atomic)
         if FileManager.default.fileExists(atPath: targetURL.path) {
             _ = try FileManager.default.replaceItemAt(targetURL, withItemAt: tempURL)

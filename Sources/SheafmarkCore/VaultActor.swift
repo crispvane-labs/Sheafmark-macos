@@ -67,14 +67,61 @@ public struct ParsedVaultNote: Sendable, Equatable {
         return frontmatter.serialize() + "\n\n" + trimmedBody
     }
 
-    public static func parse(_ rawMarkdown: String) -> ParsedVaultNote {
+    /// Normalises Windows (`CRLF`) / classic-Mac (`CR`) line endings and strips a leading UTF-8 byte-order mark so
+    /// frontmatter written by other editors or cloud-drive clients is still recognised. Without this, a sealed
+    /// `cloud_private: true` header saved with `CRLF` endings would be silently ignored (privacy fail-open).
+    public static func normalizedForFrontmatterParsing(_ rawMarkdown: String) -> String {
+        var text = rawMarkdown
+        if text.unicodeScalars.first == "\u{FEFF}" {
+            text = String(String.UnicodeScalarView(text.unicodeScalars.dropFirst()))
+        }
+        if text.unicodeScalars.contains("\r") {
+            text = text
+                .replacingOccurrences(of: "\r\n", with: "\n")
+                .replacingOccurrences(of: "\r", with: "\n")
+        }
+        return text
+    }
+
+    /// `true` when the raw file text already starts with a frontmatter fence once line endings / BOM are normalised.
+    public static func hasLeadingFrontmatterFence(_ rawMarkdown: String) -> Bool {
+        normalizedForFrontmatterParsing(rawMarkdown).hasPrefix("---\n")
+    }
+
+    /// Fail-closed parser for the `cloud_private` frontmatter value: every YAML truthy spelling seals the note, and any
+    /// value that is not an explicit falsy spelling also seals it, so a typo can never downgrade a private note.
+    public static func parseCloudPrivateFlag(_ rawValue: String?) -> Bool {
+        guard let rawValue else { return false }
+        var value = rawValue
+        if let hashIdx = value.range(of: " #") {
+            value = String(value[..<hashIdx.lowerBound])
+        }
+        value = value
+            .trimmingCharacters(in: .whitespaces)
+            .trimmingCharacters(in: CharacterSet(charactersIn: "\"'"))
+            .trimmingCharacters(in: .whitespaces)
+            .lowercased()
+        switch value {
+        case "false", "no", "off", "0", "n", "":
+            return false
+        default:
+            return true
+        }
+    }
+
+    public static func parse(_ unnormalizedMarkdown: String) -> ParsedVaultNote {
+        let rawMarkdown = normalizedForFrontmatterParsing(unnormalizedMarkdown)
         guard rawMarkdown.hasPrefix("---\n") else {
             return ParsedVaultNote(
                 frontmatter: NoteFrontmatter(pinned: false, hasReadablePinHeader: false),
                 body: rawMarkdown
             )
         }
-        let remainder = rawMarkdown.dropFirst(4)
+        var remainder = rawMarkdown.dropFirst(4)
+        // A header-only file whose closing fence is the last line (no trailing newline) is still valid frontmatter.
+        if remainder.range(of: "\n---\n") == nil, remainder.hasSuffix("\n---") {
+            remainder = Substring(String(remainder) + "\n")
+        }
         guard let closingRange = remainder.range(of: "\n---\n") else {
             return ParsedVaultNote(
                 frontmatter: NoteFrontmatter(pinned: false, hasReadablePinHeader: false),
@@ -122,7 +169,7 @@ public struct ParsedVaultNote: Sendable, Equatable {
             pinReadable = false
         }
 
-        let cloudPrivate = (dict["cloud_private"] == "true")
+        let cloudPrivate = parseCloudPrivateFlag(dict["cloud_private"])
         let pendingResponse = (dict["pending_response"] == "true")
         let aiGenerated = (dict["ai_generated"] == "true")
 
@@ -250,7 +297,16 @@ public actor VaultActor {
         guard FilenameSanitizer.isValidVaultRelativePath(relativePath) else {
             throw VaultError.invalidRelativePath(relativePath)
         }
-        return vaultRootURL.appendingPathComponent(relativePath, isDirectory: false)
+        let candidate = vaultRootURL.appendingPathComponent(relativePath, isDirectory: false)
+        // Lexical validation alone does not stop a symlinked folder inside the vault from redirecting reads/writes
+        // outside it, so also require the symlink-resolved target to stay under the symlink-resolved vault root.
+        let resolvedRoot = vaultRootURL.resolvingSymlinksInPath().standardizedFileURL.path
+        let resolvedTarget = candidate.resolvingSymlinksInPath().standardizedFileURL.path
+        let rootPrefix = resolvedRoot.hasSuffix("/") ? resolvedRoot : resolvedRoot + "/"
+        guard resolvedTarget.hasPrefix(rootPrefix) else {
+            throw VaultError.invalidRelativePath(relativePath)
+        }
+        return candidate
     }
 
     private func coordinatedRead(from url: URL) throws -> String {

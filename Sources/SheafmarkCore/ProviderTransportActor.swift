@@ -50,21 +50,43 @@ public protocol HTTPSWireClient: Sendable {
 /// Ephemeral `URLSession` client storing zero cookies, zero URL cache entries, and zero persistent credentials across requests.
 public struct URLSessionHTTPSWireClient: HTTPSWireClient {
     public let timeoutSeconds: TimeInterval
+    public static let defaultMaxResponseBytes = 8 * 1_024 * 1_024
 
     public init(timeoutSeconds: TimeInterval = 45) {
         self.timeoutSeconds = timeoutSeconds
     }
 
     public func send(_ request: URLRequest) async throws -> HTTPSWireResponse {
+        if let url = request.url, let unsafeReason = PageReferenceFetcher.validatePublicHTTPSURL(url) {
+            throw ProviderTransportError.insecureOrPrivateEndpointURL(reason: unsafeReason)
+        }
+
         let config = URLSessionConfiguration.ephemeral
         config.httpShouldSetCookies = false
         config.urlCache = nil
         config.timeoutIntervalForRequest = timeoutSeconds
         config.timeoutIntervalForResource = timeoutSeconds
-        let session = URLSession(configuration: config)
+        // Never follow redirects: a 3xx from a provider (or a hijacked custom endpoint) would otherwise replay the
+        // redacted prompt and the `x-api-key` / `x-goog-api-key` headers to a host that never passed consent or SSRF validation.
+        let session = URLSession(configuration: config, delegate: NoAutoRedirectSessionDelegate(), delegateQueue: nil)
         defer { session.finishTasksAndInvalidate() }
 
-        let (data, response) = try await session.data(for: request)
+        let (byteStream, response) = try await session.bytes(for: request)
+        if response.expectedContentLength > Int64(Self.defaultMaxResponseBytes) {
+            byteStream.task.cancel()
+            throw ProviderTransportError.malformedProviderPayload
+        }
+        var data = Data()
+        if response.expectedContentLength > 0 {
+            data.reserveCapacity(Int(response.expectedContentLength))
+        }
+        for try await byte in byteStream {
+            data.append(byte)
+            if data.count > Self.defaultMaxResponseBytes {
+                byteStream.task.cancel()
+                throw ProviderTransportError.malformedProviderPayload
+            }
+        }
         let status = (response as? HTTPURLResponse)?.statusCode ?? 0
         return HTTPSWireResponse(statusCode: status, bodyData: data)
     }
@@ -78,6 +100,7 @@ public enum ProviderTransportError: Error, Equatable, Sendable {
     case freeModelHardStopped(statusCode: Int, preservedPartialReply: String)
     case upstreamHTTPFailure(statusCode: Int)
     case malformedProviderPayload
+    case approvedPayloadDestinationMismatch
 }
 
 public struct CompletedTurnDispatchReport: Sendable, Equatable {
@@ -248,6 +271,11 @@ public actor ProviderTransportActor {
         }
         guard let destinationHost = endpoint.endpointURL.host?.lowercased(), !destinationHost.isEmpty else {
             throw ProviderTransportError.insecureOrPrivateEndpointURL(reason: "Missing endpoint host.")
+        }
+        // The approval is bound to one host + model; refuse to replay it against any other endpoint.
+        guard approvedPayload.destinationHost.lowercased() == destinationHost,
+              approvedPayload.modelID == endpoint.modelID else {
+            throw ProviderTransportError.approvedPayloadDestinationMismatch
         }
         let trimmedKey = apiKey.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !trimmedKey.isEmpty else {
@@ -437,6 +465,19 @@ public actor ProviderTransportActor {
         return (trimmedText, uniqueSources)
     }
 
+    /// Builds the Gemini endpoint without force-unwrapping: a user-typed model ID is restricted to a conservative
+    /// identifier alphabet so it can neither crash `URL(string:)` nor smuggle `/`, `?`, `#`, `@`, or `..` into the path.
+    public static func geminiGenerateContentURL(modelID: String) -> URL? {
+        let allowed = CharacterSet(charactersIn: "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789-._")
+        guard !modelID.isEmpty,
+              modelID.count <= 128,
+              !modelID.contains(".."),
+              modelID.unicodeScalars.allSatisfy(allowed.contains) else {
+            return nil
+        }
+        return URL(string: "https://generativelanguage.googleapis.com/v1beta/models/\(modelID):generateContent")
+    }
+
     /// Resolves a canonical HTTPS endpoint descriptor for a built-in cloud model ID or user-configured API key profile.
     public static func resolveEndpointDescriptor(
         modelID: String,
@@ -449,7 +490,7 @@ public actor ProviderTransportActor {
         if let profile = matchingProfile {
             switch profile.provider {
             case .gemini:
-                let url = URL(string: "https://generativelanguage.googleapis.com/v1beta/models/\(modelID):generateContent")!
+                guard let url = geminiGenerateContentURL(modelID: modelID) else { return nil }
                 return ProviderEndpointDescriptor(
                     providerName: "Gemini",
                     wireFormat: .geminiGenerateContent,
@@ -533,7 +574,7 @@ public actor ProviderTransportActor {
 
         let lowered = modelID.lowercased()
         if lowered.contains("gemini") {
-            let url = URL(string: "https://generativelanguage.googleapis.com/v1beta/models/\(modelID):generateContent")!
+            guard let url = geminiGenerateContentURL(modelID: modelID) else { return nil }
             return ProviderEndpointDescriptor(
                 providerName: "Gemini",
                 wireFormat: .geminiGenerateContent,

@@ -1,4 +1,4 @@
-# Sheafmark — 3-Stage macOS Pre-Flight & Release QA Record (`v0.5.0`)
+# Sheafmark — 3-Stage macOS Pre-Flight & Release QA Record (`v0.7.0`)
 
 Use this structured, zero-PII evidence worksheet to track the 3-stage macOS test plan (Pre-Flight Clean Account → TestFlight Beta → Paid Independent Audit) and close **Sign-Off #6** in `RELEASE_CHECKLIST.md` before final human submission in App Store Connect.
 
@@ -11,11 +11,11 @@ Use this structured, zero-PII evidence worksheet to track the 3-stage macOS test
 | Field | Value |
 | :--- | :--- |
 | **Application & Bundle ID** | `Sheafmark` (`au.com.sheafmark.macos`) |
-| **Version / Build** | `0.5.0` (`5`) |
-| **Git Commit / Tag Tested** | `________________` *(e.g. `f2d2fe0` / `v0.5.0-m5m-privacy-parity`)* |
-| **Automated XCTest Suite** | `[ ] 34/34 Passed` (`swift test --scratch-path /tmp/sheafmark-swiftpm-build`) |
-| **Automated RC & Smoke Checks** | `[ ] PASS` (`verify_rc_bundle.py` `0` errors + `7/7` `smoke_test_bundle.sh`) |
-| **Entitlements Minimised** | `[ ] Verified` (`app-sandbox`, `network.client`, `files.user-selected.read-write`, `files.bookmarks.app-scope` only; `0` unused/forbidden keys) |
+| **Version / Build** | `0.7.0` (`7`) |
+| **Git Commit / Tag Tested** | `________________` *(e.g. `v0.7.0-cross-ai-hardened`)* |
+| **Automated XCTest Suite** | `[x] 69/69 Passed` (`swift test --scratch-path /tmp/sheafmark-swiftpm-build`) |
+| **Automated RC & Smoke Checks** | `[x] PASS` (`verify_rc_bundle.py` `0` errors + `7/7` `smoke_test_bundle.sh`) |
+| **Entitlements Minimised** | `[x] Verified` (`app-sandbox`, `network.client`, `files.user-selected.read-write`, `files.bookmarks.app-scope` only; `0` unused/forbidden keys; `ITSAppUsesNonExemptEncryption = false`) |
 
 ---
 
@@ -25,20 +25,20 @@ Install and launch the **Release**, **App Sandbox–enabled** `Sheafmark.app` on
 
 | # | Clean-Account Pre-Flight Check | Expected Outcome | Result | Notes |
 | :--- | :--- | :--- | :--- | :--- |
-| **1.1** | **First Launch & App Icon** | Launches cleanly without crash or missing-file dialog; slate-indigo sheaf-and-ribbon icon renders crisply in Dock & menu switcher; opens single window (`>= 960 × 640`). | `[ ] Pass` | |
-| **1.2** | **Vault Selection & Persistence** | Selecting synthetic `~/Documents/SheafmarkQAVault` via `NSOpenPanel` succeeds; quitting (`⌘Q`) and relaunching reopens the same Vault automatically via security-scoped bookmark. | `[ ] Pass` | |
+| **1.1** | **First Launch, App Icon & Dock Reopen** | Launches cleanly without crash or missing-file dialog; slate-indigo sheaf-and-ribbon icon renders crisply in Dock & menu switcher; opens single window (`>= 960 × 640`); closing via red `X` and clicking Dock or `Window > Show Sheafmark` reopens cleanly without duplicates. | `[ ] Pass` | |
+| **1.2** | **Vault Selection, Switching & Persistence** | Selecting synthetic `~/Documents/SheafmarkQAVault` via `NSOpenPanel` succeeds; switching vaults resets prior state and retains security-scoped access; quitting and relaunching reopens the selected Vault automatically via security-scoped bookmark. | `[ ] Pass` | |
 | **1.3** | **Sandbox Console Audit** | macOS `Console.app` shows zero unexpected `Sandbox: SheafmarkApp deny(...)` violations during note creation, folder creation, Boolean search, and Help viewing. | `[ ] Pass` | |
-| **1.4** | **Single-Window & Key-Free Help** | `File` omits `New Window`; all `Help` sheets render formatted typography with zero raw Markdown tokens (`#`, `**`, `` ` ``, `---`) and zero API-key procurement or billing steps. | `[ ] Pass` | |
-| **1.5** | **Foldable Panes & Boolean Search** | `⌥⌘1`, `⌥⌘2`, `⌥⌘3`, `⌥⌘0`, and `⌘⇧F` fold/expand cleanly (refusing to fold the last open pane); `has:tag`, `is:untagged`, `tag:research*`, `"primary sources" AND intitle:essay`, and `is:private` return exact matches. | `[ ] Pass` | |
-| **1.6** | **Privacy & Safety Gates (`EgressGate`)** | `Cloud-Private` folder blocks outbound send; `Review Send` redacts synthetic `@example.com` placeholder and shows Guideline `5.1.2(i)` host consent; offline Crisis Card displays `000` / Lifeline `13 11 14` with zero network traffic; `File > Delete Note…` moves only the target note to Trash. | `[ ] Pass` | |
+| **1.4** | **Single-Window, Alphabetical Menus & Key-Free Help** | `Edit`, `File`, `Help`, `Settings`, `View`, `Window` sit alphabetically on the `Help` row; `File` omits `New Window`; `Help` lists the 6 standardized items strictly `A–Z` below `Search Help`, never spawns duplicate windows, renders zero raw Markdown markers (`#`, `**`, `` ` ``, `---`), and contains zero API-key procurement or billing steps. | `[ ] Pass` | |
+| **1.5** | **Vanilla Shortcuts, Appearance Modes & Boolean Search** | Vanilla install assigns zero default shortcuts; `Settings > Shortcut Keys` records and detects conflicts cleanly; `Settings → Switch Light/Dark modes` (`Auto mode` / `Light mode` / `Dark mode`) syncs with `Settings > Appearance`; `Vault Search` has no placeholder text and resolves `has:tag`, `is:untagged`, `tag:research*`, `"primary sources" AND intitle:essay`, and `is:private`. | `[ ] Pass` | |
+| **1.6** | **Privacy & Safety Gates (`EgressGate`)** | Sealed `Cloud-Private` folder (and nested child notes) block outbound cloud chat, AI memory recall, classification, and Deep Research even when another folder is selected; `Review Send` redacts synthetic `@example.com` placeholder and shows Guideline `5.1.2(i)` host consent; offline Crisis Card displays `000` / Lifeline `13 11 14` with zero network traffic; `File > Delete Note…` moves only the target note to Trash. | `[ ] Pass` | |
 
 ### Sign-Off #6 — VoiceOver (`⌘F5`), Full Keyboard & Hardware Matrix (`docs/ACCESSIBILITY_QA_RUNBOOK.md`)
 
 | Check | Scope | Result | Date (`YYYY-MM-DD`) |
 | :--- | :--- | :--- | :--- |
-| **Keyboard-Only 4-Pane Traversal** | Full `Tab` / arrow navigation across Sidebar, Search/List, Note/Composer, Inspector, and `⌘,` Settings with zero focus traps and clear focus rings (`>= 28 pt` controls). | `[ ] Pass` | |
-| **VoiceOver (`⌘F5`) Screen Reader** | Meaningful labels/roles announced on sidebar items, search notices, `Review Send`, offline Crisis Card, `Delete Note…`, and masked Keychain form in Settings. | `[ ] Pass` | |
-| **Appearance & Accessibility Modes** | Light Mode, Dark Mode, **Increase Contrast** (`>= 4.5:1` body, `>= 3:1` controls), and **Reduce Motion** verified with zero clipping at `960 × 640`. | `[ ] Pass` | |
+| **Keyboard-Only 4-Pane Traversal** | Full `Tab` / arrow navigation across Sidebar, Search/List, Note/Composer, Inspector, and `Settings` with zero focus traps and clear focus rings (`>= 28 pt` controls). | `[ ] Pass` | |
+| **VoiceOver (`⌘F5`) Screen Reader** | Meaningful labels/roles announced on sidebar items, blank search field, search notices, `Review Send`, offline Crisis Card, `Delete Note…`, and masked Keychain form in Settings. | `[ ] Pass` | |
+| **Appearance & Accessibility Modes** | `Auto mode`, `Light mode`, `Dark mode`, **Increase Contrast** (`>= 4.5:1` body, `>= 3:1` controls), and **Reduce Motion** verified with zero clipping at `960 × 640`. | `[ ] Pass` | |
 | **`macOS 15+` Fallback Verification** | Graceful messaging when Apple Intelligence / `FoundationModels` is unavailable; zero crashes and zero silent paid-cloud fallbacks. | `[ ] Pass` | |
 | **`macOS 26` Apple Silicon `TN3193` Check** | `4,096`-token compact on-device envelope stays within budget on long notes with explicit truncation banner. | `[ ] Pass` | |
 
@@ -48,7 +48,7 @@ Install and launch the **Release**, **App Sandbox–enabled** `Sheafmark.app` on
 
 | Milestone | Verification Target | Status | Date (`YYYY-MM-DD`) |
 | :--- | :--- | :--- | :--- |
-| **Hosted Static Privacy Policy Live** | Static page (`/p/sheafmark-privacy-policy.html`) returns HTTP `200 OK` and matches in-app `Help > Privacy Policy`. | `[ ] Pending` | |
+| **Hosted Static Privacy Policy Live** | Static page (`https://www.crispvanelabs.com/sheafmark-privacy`) returns HTTP `200 OK` and matches in-app `Help > Privacy & Security`. | `[x] Live 200 OK` | `2026-12-20` |
 | **5 Retina Screenshots Sanitized** | Captured `2880×1800` / `2560×1600` opaque RGB PNGs verified `0` errors by `python3 scripts/prepare_store_screenshots.py --check-only`. | `[ ] Pending` | |
 | **TestFlight Build Uploaded** | Release archive verified and uploaded to App Store Connect (Touch-ID-gated); Beta App Review approved. | `[ ] Pending` | |
 | **Volunteer Mac Wave** | Small wave of volunteer Mac testers (trusted peers / `r/macapps` / `r/AlphaAndBetaUsers`) completed smoke run; all crashers fixed. | `[ ] Pending` | |
@@ -69,4 +69,4 @@ Install and launch the **Release**, **App Sandbox–enabled** `Sheafmark.app` on
 
 | ID | Stage (`1`/`2`/`3`) | Severity (`P0`–`P3`) | Summary (Zero-PII) | Fix Commit SHA | Verified |
 | :--- | :--- | :--- | :--- | :--- | :--- |
-| `—` | `—` | `—` | *No defects logged yet.* | `—` | `[ ]` |
+| `XAI-01` | `1` (Cross-AI Audit) | `P0` / `P1` | Closed 3-auditor Cross-AI findings: inherited `Cloud-Private` index sealing, fail-closed CRLF/BOM frontmatter parsing, Deep Research checkpoint privacy/review guards, no-redirect provider HTTPS + SSRF byte classification, prompt-injection barriers, non-HTTPS Markdown link demotion, Data-Protection Keychain update-in-place, symlink vault containment, idempotent index export, OWASP CSV escaping, folder-monitor re-entrancy, and vault-switch/consent-restore hardening. | `local-rc-hardened` | `[x]` |

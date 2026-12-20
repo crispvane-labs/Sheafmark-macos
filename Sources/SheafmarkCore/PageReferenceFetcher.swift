@@ -1,4 +1,5 @@
 import Foundation
+import Darwin
 
 public enum PageReferenceError: Error, Equatable, Sendable {
     case rejectedBySSRFGuard(reason: String)
@@ -26,15 +27,21 @@ public protocol PageHTTPFetchTransport: Sendable {
     func fetchSingleHop(url: URL, timeoutSeconds: TimeInterval, maxBytes: Int) async throws -> RawPageHTTPResponse
 }
 
-private final class NoAutoRedirectSessionDelegate: NSObject, URLSessionTaskDelegate, Sendable {
-    func urlSession(
+/// Refuses automatic HTTP redirect following. Shared by the page fetcher (every `Location` hop is re-validated by
+/// `PageReferenceFetcher.validatePublicHTTPSURL`) and the provider wire client (a redirect must never forward the
+/// redacted prompt or the API-key headers to a host the user did not consent to).
+public final class NoAutoRedirectSessionDelegate: NSObject, URLSessionTaskDelegate, Sendable {
+    public override init() {
+        super.init()
+    }
+
+    public func urlSession(
         _ session: URLSession,
         task: URLSessionTask,
         willPerformHTTPRedirection response: HTTPURLResponse,
         newRequest request: URLRequest,
         completionHandler: @escaping (URLRequest?) -> Void
     ) {
-        // Refuse automatic redirect following so every `Location` header passes through `PageReferenceFetcher.validatePublicHTTPSURL`.
         completionHandler(nil)
     }
 }
@@ -57,9 +64,22 @@ public struct EphemeralSingleHopPageTransport: PageHTTPFetchTransport {
         req.httpMethod = "GET"
         req.setValue("text/html, text/plain, text/markdown;q=0.9", forHTTPHeaderField: "Accept")
 
-        let (data, response) = try await session.data(for: req)
-        if data.count > maxBytes {
+        // Stream the body so an oversized (or endless) response is abandoned at the cap instead of being buffered whole.
+        let (byteStream, response) = try await session.bytes(for: req)
+        if response.expectedContentLength > Int64(maxBytes) {
+            byteStream.task.cancel()
             throw PageReferenceError.payloadExceedsMaximumBytes(limitBytes: maxBytes)
+        }
+        var data = Data()
+        if response.expectedContentLength > 0 {
+            data.reserveCapacity(Int(response.expectedContentLength))
+        }
+        for try await byte in byteStream {
+            data.append(byte)
+            if data.count > maxBytes {
+                byteStream.task.cancel()
+                throw PageReferenceError.payloadExceedsMaximumBytes(limitBytes: maxBytes)
+            }
         }
 
         let http = response as? HTTPURLResponse
@@ -159,7 +179,7 @@ public actor PageReferenceFetcher {
                 maxCharacters: maxExcerptCharacters
             )
             let wrapped = """
-            <untrusted_reference url="\(currentURL.absoluteString)" fetched_utc="\(fetchedUTC)">
+            <untrusted_reference url="\(UntrustedContentBarrier.escapeAttribute(currentURL.absoluteString))" fetched_utc="\(UntrustedContentBarrier.escapeAttribute(fetchedUTC))">
             \(cleanText)
             </untrusted_reference>
             """
@@ -190,9 +210,16 @@ public actor PageReferenceFetcher {
             return "Missing URL host."
         }
 
-        let host = rawHost.hasPrefix("[") && rawHost.hasSuffix("]")
+        var host = rawHost.hasPrefix("[") && rawHost.hasSuffix("]")
             ? String(rawHost.dropFirst().dropLast())
             : rawHost
+        // A fully-qualified trailing dot (`localhost.`, `127.0.0.1.`) resolves identically to the undotted name.
+        while host.hasSuffix(".") {
+            host.removeLast()
+        }
+        guard !host.isEmpty else {
+            return "Missing URL host."
+        }
 
         if host == "localhost" ||
            host.hasSuffix(".localhost") ||
@@ -207,44 +234,94 @@ public actor PageReferenceFetcher {
             return "Numeric/hex IP host encodings are refused."
         }
 
-        // IPv6 loopback, unspecified, link-local, ULA, and IPv4-mapped private addresses.
+        // IPv6 literals: parse to 16 bytes so every textual spelling of a loopback, link-local, unique-local,
+        // multicast, IPv4-mapped/compatible, NAT64, or 6to4 address is classified (not just a few string prefixes).
         if host.contains(":") {
-            if host == "::1" || host == "0:0:0:0:0:0:0:1" || host == "::" ||
-               host.hasPrefix("fe80:") || host.hasPrefix("fc") || host.hasPrefix("fd") {
-                return "Private, loopback, or link-local IPv6 hosts are refused."
+            if host.contains("%") {
+                return "IPv6 zone identifiers are refused."
             }
-            if host.hasPrefix("::ffff:") {
-                let mappedIPv4 = String(host.dropFirst("::ffff:".count))
-                if isPrivateOrReservedIPv4(mappedIPv4) {
-                    return "IPv4-mapped private or loopback IPv6 hosts are refused."
-                }
+            guard let bytes = parseIPv6Literal(host) else {
+                return "Malformed IPv6 host literals are refused."
             }
+            if let reason = classifyIPv6Bytes(bytes) {
+                return reason
+            }
+            return nil
         }
 
-        if isPrivateOrReservedIPv4(host) {
-            return "Loopback, link-local, private RFC 1918, CGNAT, or reserved IPv4 hosts are refused."
+        // IPv4 literals: Darwin's resolver accepts short (`127.1`, `127.0.1`), octal (`0177.0.0.1`), and hex (`0x7f.1`)
+        // spellings, so anything that parses as an IPv4 address but is not a canonical dotted quad is refused outright.
+        if let octets = parseLenientIPv4Literal(host) {
+            let canonical = octets.map(String.init).joined(separator: ".")
+            if canonical != host {
+                return "Numeric/hex IP host encodings are refused."
+            }
+            if isPrivateOrReservedIPv4Octets(octets) {
+                return "Loopback, link-local, private RFC 1918, CGNAT, or reserved IPv4 hosts are refused."
+            }
         }
 
         return nil
     }
 
-    private static func isPrivateOrReservedIPv4(_ host: String) -> Bool {
-        let parts = host.split(separator: ".", omittingEmptySubsequences: false)
-        guard parts.count == 4,
-              let a = Int(parts[0]),
-              let b = Int(parts[1]),
-              let c = Int(parts[2]),
-              let d = Int(parts[3]),
-              (0...255).contains(a),
-              (0...255).contains(b),
-              (0...255).contains(c),
-              (0...255).contains(d) else {
-            return false
+    private static func parseIPv6Literal(_ host: String) -> [UInt8]? {
+        var address = in6_addr()
+        guard host.withCString({ inet_pton(AF_INET6, $0, &address) }) == 1 else { return nil }
+        return withUnsafeBytes(of: &address) { Array($0) }
+    }
+
+    /// Mirrors `inet_aton` so the validator sees an IPv4 literal exactly as the system resolver would.
+    private static func parseLenientIPv4Literal(_ host: String) -> [Int]? {
+        guard !host.isEmpty,
+              host.unicodeScalars.allSatisfy({ $0.isASCII }),
+              host.allSatisfy({ $0.isHexDigit || $0 == "." || $0 == "x" || $0 == "X" }) else {
+            return nil
         }
+        var address = in_addr()
+        guard host.withCString({ inet_aton($0, &address) }) == 1 else { return nil }
+        return withUnsafeBytes(of: &address) { $0.map(Int.init) }
+    }
+
+    private static func classifyIPv6Bytes(_ b: [UInt8]) -> String? {
+        guard b.count == 16 else { return "Malformed IPv6 host literals are refused." }
+        let privateReason = "Private, loopback, or link-local IPv6 hosts are refused."
+        let mappedReason = "IPv4-mapped private or loopback IPv6 hosts are refused."
+
+        if b.allSatisfy({ $0 == 0 }) { return privateReason }                           // ::
+        if b[0..<15].allSatisfy({ $0 == 0 }) && b[15] == 1 { return privateReason }     // ::1
+        if b[0] == 0xfe && (b[1] & 0xc0) == 0x80 { return privateReason }               // fe80::/10 link-local
+        if b[0] == 0xfe && (b[1] & 0xc0) == 0xc0 { return privateReason }               // fec0::/10 site-local
+        if (b[0] & 0xfe) == 0xfc { return privateReason }                               // fc00::/7 unique-local
+        if b[0] == 0xff { return privateReason }                                        // ff00::/8 multicast
+
+        func embeddedIPv4(_ start: Int) -> [Int] { b[start..<(start + 4)].map(Int.init) }
+
+        // ::ffff:a.b.c.d (IPv4-mapped) and deprecated ::a.b.c.d (IPv4-compatible) forms.
+        if b[0..<10].allSatisfy({ $0 == 0 }) && b[10] == 0xff && b[11] == 0xff {
+            return isPrivateOrReservedIPv4Octets(embeddedIPv4(12)) ? mappedReason : nil
+        }
+        if b[0..<12].allSatisfy({ $0 == 0 }) {
+            return mappedReason
+        }
+        // 64:ff9b::/96 (NAT64) and 2002::/16 (6to4) embed an IPv4 destination.
+        if b[0] == 0x00 && b[1] == 0x64 && b[2] == 0xff && b[3] == 0x9b && b[4..<12].allSatisfy({ $0 == 0 }) {
+            return isPrivateOrReservedIPv4Octets(embeddedIPv4(12)) ? mappedReason : nil
+        }
+        if b[0] == 0x20 && b[1] == 0x02 {
+            return isPrivateOrReservedIPv4Octets(embeddedIPv4(2)) ? mappedReason : nil
+        }
+        return nil
+    }
+
+    private static func isPrivateOrReservedIPv4Octets(_ octets: [Int]) -> Bool {
+        guard octets.count == 4 else { return true }
+        let a = octets[0], b = octets[1], c = octets[2]
         if a == 0 || a == 10 || a == 127 { return true }
         if a == 169 && b == 254 { return true }
         if a == 172 && (16...31).contains(b) { return true }
         if a == 192 && b == 168 { return true }
+        if a == 192 && b == 0 && c == 0 { return true }
+        if a == 198 && (18...19).contains(b) { return true }
         if a == 100 && (64...127).contains(b) { return true }
         if a >= 224 { return true }
         return false
@@ -308,17 +385,21 @@ public actor PageReferenceFetcher {
         }
 
         // 4. Decode basic HTML entities and collapse excessive whitespace.
+        //    `&amp;` is decoded last so `&amp;lt;` stays literal `&lt;` instead of being double-decoded.
         let entities: [(String, String)] = [
             ("&nbsp;", " "),
-            ("&amp;", "&"),
             ("&lt;", "<"),
             ("&gt;", ">"),
             ("&quot;", "\""),
-            ("&#39;", "'")
+            ("&#39;", "'"),
+            ("&amp;", "&")
         ]
         for (entity, replacement) in entities {
             working = working.replacingOccurrences(of: entity, with: replacement)
         }
+        //    Entity decoding runs after tag stripping, so an encoded `&lt;/untrusted_reference&gt;` would otherwise
+        //    re-materialise as a real closing barrier tag inside the excerpt (prompt-injection breakout).
+        working = UntrustedContentBarrier.neutralizeBody(working)
 
         let cleanedLines = working
             .components(separatedBy: .newlines)

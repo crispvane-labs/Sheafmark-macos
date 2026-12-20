@@ -160,6 +160,10 @@ public actor VaultIndexActor {
         ]
 
         let rootPath = vaultRootURL.standardizedFileURL.path
+        // Folder-level `cloud_private: true` lives in `<folder>/_project.md`. Resolve every sealed folder up front so each
+        // note's indexed privacy flag is its own flag OR any sealed ancestor folder (retrieval, AI memories, and Deep
+        // Research all filter on the indexed flag, including when the user is chatting from a different folder).
+        let sealedFolderPaths = Self.collectSealedFolderPaths(vaultRootURL: vaultRootURL, rootPath: rootPath)
         if let enumerator = fm.enumerator(
             at: vaultRootURL,
             includingPropertiesForKeys: Array(resourceKeys),
@@ -184,8 +188,8 @@ public actor VaultIndexActor {
                     continue
                 }
 
-                let values = try itemURL.resourceValues(forKeys: resourceKeys)
-                guard values.isRegularFile == true else { continue }
+                guard let values = try? itemURL.resourceValues(forKeys: resourceKeys),
+                      values.isRegularFile == true else { continue }
 
                 let stdFile = itemURL.standardizedFileURL.path
                 guard stdFile.hasPrefix(rootPath + "/") else { continue }
@@ -199,29 +203,45 @@ public actor VaultIndexActor {
                 let size = Int64(values.fileSize ?? 0)
                 let mtime = Int64((values.contentModificationDate ?? Date(timeIntervalSince1970: 0)).timeIntervalSince1970)
 
+                let folderPathForPrivacy = (relPath as NSString).deletingLastPathComponent
+                let inheritsFolderSeal = Self.isInsideSealedFolder(
+                    folderPath: folderPathForPrivacy,
+                    sealedFolderPaths: sealedFolderPaths
+                )
+
+                // The size + mtime fast path is only safe while the cached privacy flag still agrees with the current
+                // folder seals; otherwise re-read the note so sealing/unsealing a folder takes effect immediately.
                 if let cached = existingByPath[relPath],
                    cached.fileSize == size,
                    cached.mtimeEpoch == mtime,
+                   cached.cloudPrivate == inheritsFolderSeal,
                    (!cached.searchableBody.isEmpty || size == 0) {
                     seenNoteIDs.insert(cached.noteID)
                     unchangedCount += 1
                     continue
                 }
 
-                // Read and hash body ONLY for locally resident changed files.
-                let rawText = try String(contentsOf: itemURL, encoding: .utf8)
+                // Read and hash body ONLY for locally resident changed files. Skip unreadable or non-UTF-8 files
+                // individually so a single damaged file never aborts indexing or stale-row cleanup for the whole vault.
+                guard let rawText = try? String(contentsOf: itemURL, encoding: .utf8) else {
+                    if let cached = existingByPath[relPath] {
+                        seenNoteIDs.insert(cached.noteID)
+                    }
+                    continue
+                }
                 let parsed = ParsedVaultNote.parse(rawText)
 
                 // Preserve or persist frontmatter UUID if file lacked frontmatter on disk.
                 var finalSize = size
                 var finalMtime = mtime
-                if !rawText.hasPrefix("---\n") {
-                    try Data(parsed.renderMarkdown().utf8).write(to: itemURL, options: .atomic)
-                    var uncachedURL = URL(fileURLWithPath: itemURL.path)
-                    uncachedURL.removeAllCachedResourceValues()
-                    if let refreshed = try? uncachedURL.resourceValues(forKeys: [.fileSizeKey, .contentModificationDateKey]) {
-                        finalSize = Int64(refreshed.fileSize ?? Int(size))
-                        finalMtime = Int64((refreshed.contentModificationDate ?? Date(timeIntervalSince1970: TimeInterval(mtime))).timeIntervalSince1970)
+                if !ParsedVaultNote.hasLeadingFrontmatterFence(rawText) {
+                    if (try? Data(parsed.renderMarkdown().utf8).write(to: itemURL, options: .atomic)) != nil {
+                        var uncachedURL = URL(fileURLWithPath: itemURL.path)
+                        uncachedURL.removeAllCachedResourceValues()
+                        if let refreshed = try? uncachedURL.resourceValues(forKeys: [.fileSizeKey, .contentModificationDateKey]) {
+                            finalSize = Int64(refreshed.fileSize ?? Int(size))
+                            finalMtime = Int64((refreshed.contentModificationDate ?? Date(timeIntervalSince1970: TimeInterval(mtime))).timeIntervalSince1970)
+                        }
                     }
                 }
 
@@ -250,7 +270,7 @@ public actor VaultIndexActor {
                     bodySHA256: bodyDigest,
                     revision: parsed.frontmatter.revision,
                     pinned: parsed.frontmatter.pinned,
-                    cloudPrivate: parsed.frontmatter.cloudPrivate,
+                    cloudPrivate: parsed.frontmatter.cloudPrivate || inheritsFolderSeal,
                     referenceCount: 0,
                     tags: extractedTags,
                     headers: extractedHeaders,
@@ -384,6 +404,60 @@ public actor VaultIndexActor {
             }
         }
         return hits
+    }
+
+    /// Returns the vault-relative folder paths (`"."` for the vault root) whose `_project.md` declares `cloud_private: true`.
+    /// A `_project.md` that exists but cannot be read (or is an unhydrated cloud stub) is treated as sealed (fail-closed).
+    static func collectSealedFolderPaths(vaultRootURL: URL, rootPath: String) -> Set<String> {
+        var sealed: Set<String> = []
+        guard let enumerator = FileManager.default.enumerator(
+            at: vaultRootURL,
+            includingPropertiesForKeys: [.isDirectoryKey],
+            options: []
+        ) else {
+            return sealed
+        }
+        while let itemURL = enumerator.nextObject() as? URL {
+            let name = itemURL.lastPathComponent
+            if name.hasPrefix(".") {
+                if (try? itemURL.resourceValues(forKeys: [.isDirectoryKey]).isDirectory) == true {
+                    enumerator.skipDescendants()
+                }
+                continue
+            }
+            guard name == "_project.md" else { continue }
+            let stdFile = itemURL.standardizedFileURL.path
+            guard stdFile.hasPrefix(rootPath + "/") else { continue }
+            let relPath = String(stdFile.dropFirst(rootPath.count + 1))
+            let folder = (relPath as NSString).deletingLastPathComponent
+            let folderKey = folder.isEmpty ? "." : folder
+            if isCloudOnlyStub(url: itemURL) {
+                sealed.insert(folderKey)
+                continue
+            }
+            guard let rawText = try? String(contentsOf: itemURL, encoding: .utf8) else {
+                sealed.insert(folderKey)
+                continue
+            }
+            if ParsedVaultNote.parse(rawText).frontmatter.cloudPrivate {
+                sealed.insert(folderKey)
+            }
+        }
+        return sealed
+    }
+
+    /// `true` when `folderPath` (vault-relative, `""`/`"."` for the root) is a sealed folder or sits beneath one.
+    static func isInsideSealedFolder(folderPath: String, sealedFolderPaths: Set<String>) -> Bool {
+        guard !sealedFolderPaths.isEmpty else { return false }
+        if sealedFolderPaths.contains(".") { return true }
+        var cursor = folderPath.trimmingCharacters(in: CharacterSet(charactersIn: "/"))
+        if cursor == "." { cursor = "" }
+        while !cursor.isEmpty {
+            if sealedFolderPaths.contains(cursor) { return true }
+            guard let slashIdx = cursor.lastIndex(of: "/") else { break }
+            cursor = String(cursor[..<slashIdx])
+        }
+        return false
     }
 
     public static func isCloudOnlyStub(url: URL) -> Bool {

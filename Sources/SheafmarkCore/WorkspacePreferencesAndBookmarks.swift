@@ -275,6 +275,7 @@ public enum AttachmentCoordinatorError: Error, Equatable, Sendable {
     case invalidTargetAttachmentsPath(String)
     case copyExceedsConfiguredCeiling(totalBytes: Int64, ceilingBytes: Int64)
     case noRegularFilesToCopy
+    case bookmarkCreationFailed
 }
 
 /// Coordinates default in-place security-scoped file/folder references and symlink-skipping `200 MB`-capped `_attachments/` copies.
@@ -301,7 +302,7 @@ public actor AttachmentBookmarkCoordinator {
         ) {
             bookmark = plain
         } else {
-            bookmark = Data(url.standardizedFileURL.path.utf8)
+            throw AttachmentCoordinatorError.bookmarkCreationFailed
         }
         return .referencedInPlace(
             bookmarkData: bookmark,

@@ -1,4 +1,4 @@
-# Sheafmark — VoiceOver, Keyboard Focus & macOS 15/26 Hardware QA Runbook (`v0.5.0`)
+# Sheafmark — VoiceOver, Keyboard Focus & macOS 15/26 Hardware QA Runbook (`v0.7.0`)
 
 Use this hands-on verification runbook to complete **Sign-Off #6** in `RELEASE_CHECKLIST.md` (`WCAG 2.2 AA` / European Accessibility Act `EAA` + `macOS 15+` / `macOS 26` hardware matrix) prior to TestFlight submission.
 
@@ -6,24 +6,26 @@ Use this hands-on verification runbook to complete **Sign-Off #6** in `RELEASE_C
 
 ## 1. Pre-Test Setup (Isolated Synthetic Vault)
 
-1. Build or refresh the locally sandboxed bundle via `sh scripts/package_macos_app.sh` (outputs to Git-ignored `dist/Sheafmark.app`).
-2. Create an empty synthetic vault folder (e.g. `~/Documents/SheafmarkQAVault`) containing 2–3 non-sensitive Markdown notes, including one folder marked `cloud_private: true` and one test note with a synthetic email-formatted string to exercise pre-send redaction preview.
+1. Build or refresh the locally sandboxed bundle via `./scripts/package_macos_app.sh` (outputs to Git-ignored `dist/Sheafmark.app`).
+2. Create an empty synthetic vault folder (e.g. `~/Documents/SheafmarkQAVault`) containing 2–3 non-sensitive Markdown notes, including one folder marked `cloud_private: true` (via `_project.md`) and one test note with a synthetic email-formatted string to exercise pre-send redaction preview.
 3. Verify **System Settings > Keyboard > Keyboard navigation** is enabled (`Full Keyboard Access` / `Tab` moves focus between all controls).
 4. Record your test environment before starting:
    - macOS Version & Architecture: `[ ] macOS 15.x` / `[ ] macOS 26.x Apple Silicon`
-   - Appearance Modes Tested: `[ ] Light` / `[ ] Dark` / `[ ] Increase Contrast` / `[ ] Reduce Motion`
+   - Appearance Modes Tested: `[ ] Auto mode` / `[ ] Light mode` / `[ ] Dark mode` / `[ ] Increase Contrast` / `[ ] Reduce Motion`
 
 ---
 
-## 2. Single-Window Architecture & Menu Bar Verification
+## 2. Single-Window Architecture, Menu Bar & Unassigned Vanilla Shortcuts
 
 | Check | Expected Behaviour | Result |
 | :--- | :--- | :--- |
 | **Launch Icon & Single Window** | `Sheafmark.app` displays the native slate-indigo sheaf-and-ribbon icon in Dock and Finder; opens a single window (`minWidth: 960`, `minHeight: 640`). | `[ ] Pass` |
-| **No `File > New Window`** | Inspect the `File` menu: `New Conversation` (`⌘N`), `Attach Files or Add Folders…` (`⌘O`), and `Delete Note…` exist; `New Window` is intentionally omitted. | `[ ] Pass` |
-| **Settings Shortcut (`⌘,`)** | Pressing `⌘,` opens the `Settings` sheet cleanly and returns focus to the triggering element on `Esc` / Close. | `[ ] Pass` |
-| **Help Menu & Zero-Key Compliance** | Open `Help > How to Use Sheafmark`, `Help > Search Operators & Commands Reference`, `Help > Insert Search Operator` submenu, `Help > Privacy Policy`, `Help > Third-Party & CC BY 4.0 Notices` (confirm ABS/Stats NZ `ANZSRC 2020` `CC BY 4.0` + `17 U.S.C. § 105` `LCC` attribution), and `Help > Report a Concern`. Verify every Help sheet renders formatted typography with **zero raw `#`, `**`, `` ` ``, or `---` Markdown markers** and `How to Use Sheafmark` contains zero API-key procurement or billing instructions. | `[ ] Pass` |
-| **Foldable Panes (`⌥⌘1`–`3`, `⌥⌘0`) & Search Focus (`⌘⇧F`)** | Verify the native toolbar toggle buttons and `View` menu fold/expand **Notes & Search (`⌥⌘1`)**, **Conversation (`⌥⌘2`)**, and **Inspector (`⌥⌘3`)** independently, refusing to fold the last remaining open space; verify `⌥⌘0` expands all three spaces and `⌘⇧F` expands/focuses **Vault Search**. | `[ ] Pass` |
+| **Dock Reopen & `Window > Show Sheafmark`** | Closing the main window with the red `X` and clicking the Dock icon or selecting `Window > Show Sheafmark` cleanly reopens the single main window without spawning duplicates. | `[ ] Pass` |
+| **Alphabetical Top-Level Menus & No `File > New Window`** | Menu bar items on the `Help` row are sorted alphabetically (`Edit`, `File`, `Help`, `Settings`, `View`, `Window`); `File` exposes `New Conversation`, `Attach Files or Add Folders…`, and `Delete Note…` and intentionally omits `New Window`. | `[ ] Pass` |
+| **Unassigned Vanilla Shortcuts & Custom Recorder** | On a vanilla install, no shortcut keys are pre-assigned across any app element. Open `Settings > Open Sheafmark Settings… > Shortcut Keys`, assign custom shortcuts (confirming live conflict detection and reassignment), and verify `Help > Shortcut Keys` lists all elements strictly `A–Z`. | `[ ] Pass` |
+| **Appearance Mode Sync (`Settings → Switch Light/Dark modes`)** | Selecting `Auto mode`, `Light mode`, or `Dark mode` under `Settings → Switch Light/Dark modes` updates the active `✓ ` prefix and stays 1:1 synchronized with `Settings > Appearance` while preserving pure Black/White + Blue monochrome contrast. | `[ ] Pass` |
+| **Standardized Alphabetical `Help` Menu & Window Isolation** | Below macOS native `Search Help`, `Help` lists strictly alphabetically: `Features and Usage guide`, `Legal & Licenses`, `Privacy & Security`, `Report a Concern`, `Shortcut Keys`, and `Third Party Notices & Consent` (no `Insert Search Operator` or `Search Operators & Commands Reference`; `About Sheafmark` stays under the leading `Sheafmark` menu). Clicking any `Help` item opens only that Help sheet without spawning a duplicate main window, renders zero raw Markdown markers (`#`, `**`, `` ` ``, `---`), and contains zero API-key procurement or billing steps. | `[ ] Pass` |
+| **Foldable Panes & Search Focus** | Native toolbar toggle buttons (with clear visual gap between buttons) and `View` menu fold/expand **Notes & Search**, **Conversation**, and **Inspector** independently, refusing to fold the last remaining open pane; **Expand All Workspace Panes** restores all three. | `[ ] Pass` |
 
 ---
 
@@ -34,14 +36,14 @@ Navigate the entire app without touching the trackpad/mouse:
 1. **Pane 1 — Sidebar (`Workspace` & `Projects`):**
    - [ ] `Tab` / Arrow keys move cleanly between `Inbox`, `Custom Instructions`, `AI memories`, and project folders under `Projects/`.
    - [ ] `+ New Project Folder` and `Reveal Vault Folder in Finder` buttons are focusable, show a clear focus ring, and measure `>= 28 pt` in height.
-2. **Pane 2 — Vault Search & Note List (`⌥⌘1`):**
-   - [ ] `⌘⇧F` or `Tab` reaches `Vault Search Field`; typing `has:tag`, `is:untagged` / `-has:tag`, `tag:prefix*`, `(essay OR notes) -draft`, or `"primary sources" AND intitle:essay` filters notes live; `Esc` clears search; unsupported operators display an orange inline notice readable by VoiceOver.
-   - [ ] `Deep Research Folder`, `Refresh Index`, and optional `Export CSV` buttons are keyboard-activatable and trigger pre-run gates (confirming `Cloud-Private` exclusion and cloud-stub skip).
-3. **Pane 3 — Active Markdown Note & Chat Composer (`⌥⌘2`):**
-   - [ ] Note preview / transcript renders formatted Markdown, scrolls cleanly via keyboard, and supports standard text selection and copy.
-   - [ ] Prompt composer, model selector dropdown, `+ File / + Folder`, `Review Send`, `Send` / `Stop`, and `Deep Research` controls are reachable in logical tab order with zero focus traps; sending to a new external host triggers Guideline `5.1.2(i)` per-host consent and upfront paid-model cost confirmation sheets cleanly.
-4. **Pane 4 — Resizable Scoped Inspector (`⌥⌘3` — `Pinned` / `Project` / `Chat`):**
-   - [ ] Vertical `HSplitView` divider drags smoothly; segmented scope picker (`Pinned`, `Project`, `Chat`), `Cloud-Private` toggle, classification scheme selector (`LCC` / `1876 PD` / `ANZSRC 2020`), `References (+ URL)`, and instruction editor show zero horizontal clipping at `960 × 640` and respond cleanly to keyboard input.
+2. **Pane 2 — Vault Search & Note List:**
+   - [ ] `Tab` reaches `Vault Search Field` (visibly clean with zero visual helper placeholder text, while announcing `"Vault Search Field"` to VoiceOver); typing `has:tag`, `is:untagged` / `-has:tag`, `tag:prefix*`, `(essay OR notes) -draft`, or `"primary sources" AND intitle:essay` filters notes live; unsupported operators display an inline notice readable by VoiceOver.
+   - [ ] `Deep Research Folder`, `Refresh Index`, and optional `Export CSV` buttons are keyboard-activatable and trigger pre-run gates (confirming inherited `Cloud-Private` exclusion and cloud-stub skip).
+3. **Pane 3 — Active Markdown Note & Chat Composer:**
+   - [ ] Note preview / transcript renders formatted Markdown, demotes non-`https` links to inert text, scrolls cleanly via keyboard, and supports standard text selection and copy.
+   - [ ] Prompt composer, model selector dropdown, `+ File / + Folder`, `Review Send`, `Send` / `Stop`, and `Deep Research` controls are reachable in logical tab order with zero focus traps; pressing Return while a turn is already in flight does not double-send; sending to a new external host triggers Guideline `5.1.2(i)` per-host consent and upfront paid-model cost confirmation sheets cleanly.
+4. **Pane 4 — Resizable Scoped Inspector (`Pinned` / `Project` / `Chat`):**
+   - [ ] Vertical `HSplitView` divider drags smoothly; segmented scope picker (`Pinned`, `Project`, `Chat`), `Cloud-Private` toggle, classification scheme selector (`LCC` / `1876 Decimal` / `ANZSRC 2020`), `References (+ URL)`, and instruction editor show zero horizontal clipping at `960 × 640` and respond cleanly to keyboard input.
 
 ---
 
@@ -54,13 +56,13 @@ Enable macOS VoiceOver (`⌘F5`) and confirm every critical control announces a 
 - [ ] **Pre-Send Redaction Sheet (`Review Send`):** VoiceOver moves focus into the modal sheet on open, reads redacted spans and outbound host consent notice (`Guideline 5.1.2(i)`), allows `Esc` to cancel without sending, and restores focus on close.
 - [ ] **Offline Crisis Card (`EgressGate`):** Entering a crisis test phrase locally triggers the offline Crisis Card (`000` / Lifeline `13 11 14`) before any network activity; VoiceOver reads the emergency numbers immediately.
 - [ ] **Delete Note Sheet (`File > Delete Note…`):** Announces note title, local-Trash scope warning, and any citing `_research/` reports before confirmation; `Esc` cancels cleanly.
-- [ ] **Settings Sheet (`⌘,`):** VoiceOver announces `AI Models` order controls, `+` Keychain API Key form (confirming `Declared Free Tier` defaults to unchecked/Paid and secret field is masked as a secure field), per-host consent revocation buttons, and `Wipe Transient Diagnostics`.
+- [ ] **Settings Sheet (`Settings > Open Sheafmark Settings…`):** VoiceOver announces `Appearance`, `Shortcut Keys`, `AI Models` order controls, `+` Keychain API Key form (confirming `Declared Free Tier` defaults to unchecked/Paid and secret field is masked as a secure field), per-host consent revocation buttons, and `Wipe Transient Diagnostics`.
 
 ---
 
 ## 5. Contrast, Scaling & macOS 15 / 26 Hardware Matrix
 
-- [ ] **Contrast Ratios (`WCAG 2.2 AA`):** Spot-check text and interactive buttons in Light Mode, Dark Mode, and **System Settings > Accessibility > Display > Increase contrast** (`>= 4.5:1` body text, `>= 3:1` UI controls and focus rings).
+- [ ] **Contrast Ratios (`WCAG 2.2 AA`):** Spot-check monochrome Black/White text, outlines, and blue interactive controls in Light Mode, Dark Mode, and **System Settings > Accessibility > Display > Increase contrast** (`>= 4.5:1` body text, `>= 3:1` UI controls and focus rings).
 - [ ] **Minimum Target Size (`>= 28 pt`):** Confirm primary sidebar, toolbar, sheet, and inspector buttons maintain `>= 28 pt` height at minimum window size (`960 × 640`) with no clipped labels.
 - [ ] **Reduce Motion:** Enable **Reduce motion** and verify sheets, pane collapses, and transitions remain comfortable with zero disorienting animations.
 - [ ] **macOS 15+ Fallback Check:** Launch on `macOS 15.x` (or when Apple Intelligence / `FoundationModels` is disabled) and verify graceful fallback messaging without crashes and zero silent calls to paid cloud endpoints.

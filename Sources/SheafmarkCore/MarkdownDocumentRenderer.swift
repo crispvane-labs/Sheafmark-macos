@@ -112,9 +112,32 @@ public enum MarkdownDocumentParser {
         )
 
         if let parsed = try? AttributedString(markdown: preprocessed, options: options) {
-            return parsed
+            return removingUnsafeLinks(from: parsed)
         }
         return AttributedString(stripResidualInlineSyntax(preprocessed))
+    }
+
+    /// Vault notes, imported files, and model replies are untrusted, and SwiftUI `Text` opens `.link` runs with the
+    /// system handler. Only plain `https://host/...` links stay clickable; `file:`, `smb:`, `http:`, `javascript:`,
+    /// `data:`, custom app schemes, and credential-bearing URLs are demoted to inert text while preserving their label.
+    public static func removingUnsafeLinks(from attributed: AttributedString) -> AttributedString {
+        var result = attributed
+        for run in attributed.runs {
+            guard let link = run.link else { continue }
+            if !isSafeClickableLink(link) {
+                result[run.range].link = nil
+            }
+        }
+        return result
+    }
+
+    public static func isSafeClickableLink(_ url: URL) -> Bool {
+        guard url.scheme?.lowercased() == "https",
+              let host = url.host, !host.isEmpty,
+              url.user == nil, url.password == nil else {
+            return false
+        }
+        return true
     }
 
     /// Returns the visible plain-text representation of a full Markdown document as rendered to the user.

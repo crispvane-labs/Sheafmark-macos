@@ -142,6 +142,41 @@ public struct AssembledPromptEnvelope: Sendable, Equatable {
     }
 }
 
+/// Keeps untrusted note, attachment, memory, and fetched-page text from terminating or forging the
+/// `<untrusted_vault_context>` / `<untrusted_reference>` prompt-injection barriers or injecting fake `<system>` tags.
+public enum UntrustedContentBarrier {
+    private static let barrierTagRegex = try? NSRegularExpression(
+        pattern: #"<(\s*/?\s*(?:untrusted_|system\b|instructions?\b))"#,
+        options: [.caseInsensitive]
+    )
+
+    /// Rewrites every literal `<untrusted_…`, `</untrusted_…`, `<system`, or `<instructions` opener inside untrusted
+    /// body text to `&lt;…` while keeping ordinary prose and math like `a < b` readable.
+    public static func neutralizeBody(_ text: String) -> String {
+        guard let regex = barrierTagRegex, text.contains("<") else { return text }
+        let range = NSRange(text.startIndex..<text.endIndex, in: text)
+        return regex.stringByReplacingMatches(in: text, options: [], range: range, withTemplate: "&lt;$1")
+    }
+
+    /// Makes an untrusted value (note path, title, URL, timestamp) safe inside a double-quoted barrier-tag attribute.
+    public static func escapeAttribute(_ value: String) -> String {
+        var out = ""
+        out.reserveCapacity(value.count)
+        for character in value {
+            switch character {
+            case "&": out += "&amp;"
+            case "\"": out += "&quot;"
+            case "'": out += "&#39;"
+            case "<": out += "&lt;"
+            case ">": out += "&gt;"
+            case "\n", "\r", "\r\n": out += " "
+            default: out.append(character)
+            }
+        }
+        return out
+    }
+}
+
 /// Builds cache-stable cloud prompts and `TN3193`-compliant `4,000`-token on-device envelopes while isolating untrusted passages.
 public enum ContextAssembler {
 
@@ -329,14 +364,14 @@ public enum ContextAssembler {
     ) -> String {
         var blocks: [String] = []
         if !catalogSummaries.isEmpty {
-            let rows = catalogSummaries.joined(separator: "\n")
+            let rows = catalogSummaries.map(UntrustedContentBarrier.neutralizeBody).joined(separator: "\n")
             blocks.append("<untrusted_vault_context kind=\"sentence_memory_catalog\">\n\(rows)\n</untrusted_vault_context>")
         }
         for hit in passages {
             blocks.append(
                 """
-                <untrusted_vault_context kind="note_passage" updated_utc="\(hit.updatedUTC)" path="\(hit.relativePath)" title="\(hit.title)">
-                \(hit.passageText)
+                <untrusted_vault_context kind="note_passage" updated_utc="\(UntrustedContentBarrier.escapeAttribute(hit.updatedUTC))" path="\(UntrustedContentBarrier.escapeAttribute(hit.relativePath))" title="\(UntrustedContentBarrier.escapeAttribute(hit.title))">
+                \(UntrustedContentBarrier.neutralizeBody(hit.passageText))
                 </untrusted_vault_context>
                 """
             )
@@ -345,7 +380,7 @@ public enum ContextAssembler {
             blocks.append(
                 """
                 <untrusted_vault_context kind="attachment_passage" index="\(idx + 1)">
-                \(chunk)
+                \(UntrustedContentBarrier.neutralizeBody(chunk))
                 </untrusted_vault_context>
                 """
             )

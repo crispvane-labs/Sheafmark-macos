@@ -10,7 +10,7 @@ set -euo pipefail
 
 REPO_ROOT="$(cd "$(dirname "$0")/.." && pwd)"
 DIST_DIR="${SHEAFMARK_DIST_DIR:-$REPO_ROOT/dist}"
-VERSION="${1:-0.5.0}"
+VERSION="${1:-0.7.0}"
 APP_BUNDLE="$DIST_DIR/Sheafmark.app"
 DMG_PATH="$DIST_DIR/Sheafmark-${VERSION}-macOS.dmg"
 STAGE_DIR="$(mktemp -d /tmp/sheafmark-dmg-stage.XXXXXX)"
@@ -26,7 +26,7 @@ if [[ ! -d "$APP_BUNDLE" ]]; then
 fi
 
 echo "==> Running 7-point bundle & security smoke test..."
-"$REPO_ROOT/scripts/smoke_test_bundle.sh" "$APP_BUNDLE"
+/bin/zsh "$REPO_ROOT/scripts/smoke_test_bundle.sh" "$APP_BUNDLE"
 
 echo "==> Staging compressed UDZO DMG ($DMG_PATH)..."
 mkdir -p "$DIST_DIR"

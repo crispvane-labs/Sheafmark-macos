@@ -54,7 +54,7 @@ public enum WorkspaceGuards {
 
         return ForgetPromptInterception(
             deniedHeader: "Request denied.",
-            instructionsBody: "Sheafmark cannot remove memory from inside a chat. Use File > Delete Note… to move a note to the Trash and clear its local search index entries, or click Reveal Vault Folder in Finder (\(vaultDisplayPath)) to edit the Markdown file directly, then press Cmd+N or click the conversation title to rescan. Local deletion does not erase copies previously transmitted to an external AI provider, cloud-drive version history, or backups."
+            instructionsBody: "Sheafmark cannot remove memory from inside a chat. Use File > Delete Note… to move a note to the Trash and clear its local search index entries, or click Reveal Vault Folder in Finder (\(vaultDisplayPath)) to edit the Markdown file directly, then use New Conversation or click the conversation title to rescan. Local deletion does not erase copies previously transmitted to an external AI provider, cloud-drive version history, or backups."
         )
     }
 
@@ -66,22 +66,20 @@ public enum WorkspaceGuards {
             return .rejectedUnsafeURL(reason: "Malformed URL.")
         }
 
-        guard components.scheme?.lowercased() == "https" else {
-            return .rejectedUnsafeURL(reason: "Only https:// URLs are permitted.")
-        }
-        if components.user != nil || components.password != nil {
-            return .rejectedUnsafeURL(reason: "URLs with embedded credentials are refused.")
+        // One shared SSRF validator for every outbound URL (reference rows, page fetches, provider endpoints)
+        // so host checks can never drift apart or falsely reject public domains starting with `fc`/`fd`.
+        if let unsafeReason = PageReferenceFetcher.validatePublicHTTPSURL(url) {
+            return .rejectedUnsafeURL(reason: unsafeReason)
         }
         guard let rawHost = components.host?.lowercased(), !rawHost.isEmpty else {
             return .rejectedUnsafeURL(reason: "Missing URL host.")
         }
 
-        let host = rawHost.hasPrefix("[") && rawHost.hasSuffix("]")
+        var host = rawHost.hasPrefix("[") && rawHost.hasSuffix("]")
             ? String(rawHost.dropFirst().dropLast())
             : rawHost
-
-        if isPrivateOrLoopbackHost(host) {
-            return .rejectedUnsafeURL(reason: "Loopback, link-local, and private-network hosts are refused.")
+        while host.hasSuffix(".") {
+            host.removeLast()
         }
 
         for engine in recognizedSearchEngineDomains {
@@ -93,24 +91,17 @@ public enum WorkspaceGuards {
         return .specificPageReference(url: url)
     }
 
-    private static func isPrivateOrLoopbackHost(_ host: String) -> Bool {
-        if host == "localhost" || host.hasSuffix(".localhost") || host.hasSuffix(".local") || host.hasSuffix(".internal") {
-            return true
-        }
-        if host == "::1" || host == "0:0:0:0:0:0:0:1" || host == "::" ||
-           host.hasPrefix("fe80:") || host.hasPrefix("fc") || host.hasPrefix("fd") {
-            return true
-        }
-
-        let parts = host.split(separator: ".")
-        if parts.count == 4, let a = Int(parts[0]), let b = Int(parts[1]), let c = Int(parts[2]), let d = Int(parts[3]),
-           (0...255).contains(a), (0...255).contains(b), (0...255).contains(c), (0...255).contains(d) {
-            if a == 0 || a == 10 || a == 127 { return true }
-            if a == 169 && b == 254 { return true }
-            if a == 172 && (16...31).contains(b) { return true }
-            if a == 192 && b == 168 { return true }
-            if a == 100 && (64...127).contains(b) { return true }
-        }
-        return false
+    /// A cloud send is private when the sidebar folder is sealed OR the conversation note itself is indexed as
+    /// Cloud-Private (own `cloud_private: true` or a sealed ancestor folder). The freshest index row wins over a
+    /// possibly stale selection snapshot; either one being private is enough (fail closed).
+    public static func conversationIsCloudPrivate(
+        selectedFolderIsCloudPrivate: Bool,
+        selectedNote: IndexedNoteRecord?,
+        indexedNotes: [IndexedNoteRecord]
+    ) -> Bool {
+        if selectedFolderIsCloudPrivate { return true }
+        guard let selectedNote else { return false }
+        if selectedNote.cloudPrivate { return true }
+        return indexedNotes.contains { $0.noteID == selectedNote.noteID && $0.cloudPrivate }
     }
 }

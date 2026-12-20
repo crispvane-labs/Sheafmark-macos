@@ -104,23 +104,29 @@ public enum FilenameSanitizer {
         return true
     }
 
-    /// Escapes leading spreadsheet formula triggers (`=`, `+`, `-`, `@`) with a leading apostrophe per Canonical v3.1.
+    /// Escapes leading spreadsheet formula triggers (`=`, `+`, `-`, `@`, control chars, or leading whitespace before triggers).
     public static func escapeCSVFormulaCell(_ value: String) -> String {
-        guard let first = value.first else { return value }
-        if first == "=" || first == "+" || first == "-" || first == "@" {
-            return "'" + value
+        needsCSVFormulaGuard(value) ? "'" + value : value
+    }
+
+    /// Tab / carriage return / line feed are formula triggers in their own right (OWASP CSV injection), and
+    /// spreadsheets skip leading whitespace before evaluating `=`, `+`, `-`, `@`.
+    private static func needsCSVFormulaGuard(_ value: String) -> Bool {
+        guard let firstScalar = value.unicodeScalars.first else { return false }
+        if firstScalar == "\t" || firstScalar == "\r" || firstScalar == "\n" {
+            return true
         }
-        return value
+        if let firstVisible = value.first(where: { !$0.isWhitespace }) {
+            return firstVisible == "=" || firstVisible == "+" || firstVisible == "-" || firstVisible == "@"
+        }
+        return false
     }
 
     /// Strips a single formula-guard leading apostrophe when reading back a Sheafmark-exported CSV cell.
     public static func unescapeCSVFormulaCell(_ value: String) -> String {
         guard value.count >= 2, value.first == "'" else { return value }
-        let second = value[value.index(after: value.startIndex)]
-        if second == "=" || second == "+" || second == "-" || second == "@" {
-            return String(value.dropFirst())
-        }
-        return value
+        let remainder = String(value.dropFirst())
+        return needsCSVFormulaGuard(remainder) ? remainder : value
     }
 
     /// Generates a 26-character Crockford Base32 ULID string for monotonic frontmatter revisions.

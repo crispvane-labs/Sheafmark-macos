@@ -16,13 +16,13 @@
 # Usage:
 #   SHEAFMARK_CODESIGN_IDENTITY="Developer ID Application: <Your Name> (<TEAMID>)" \
 #   SHEAFMARK_NOTARY_PROFILE="sheafmark-notary" \
-#   ./scripts/notarize_release.sh 0.5.0
+#   ./scripts/notarize_release.sh 0.7.0
 
 set -euo pipefail
 
 REPO_ROOT="$(cd "$(dirname "$0")/.." && pwd)"
 DIST_DIR="${SHEAFMARK_DIST_DIR:-$REPO_ROOT/dist}"
-VERSION="${1:-0.5.0}"
+VERSION="${1:-0.7.0}"
 APP_BUNDLE="$DIST_DIR/Sheafmark.app"
 DMG_PATH="$DIST_DIR/Sheafmark-${VERSION}-macOS.dmg"
 DMG_STAGE_DIR="$(mktemp -d /tmp/sheafmark-dmg-stage.XXXXXX)"
